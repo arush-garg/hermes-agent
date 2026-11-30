@@ -538,7 +538,7 @@ def _lease_child_credential(child: Any) -> tuple[Any, Optional[str]]:
     from tools.delegate_tool_routes import child_profile_scope
     base_url = getattr(child, "base_url", None)
     with child_profile_scope(child):
-        leased_cred_id = child_pool.acquire_lease()
+        leased_cred_id = child_pool.acquire_lease(model=getattr(child, "model", None) or None)
         if leased_cred_id is not None:
             with _quiet("Failed to bind child to leased credential: %s"):
                 # Resolve the leased entry by id: the pool is shared with the parent/siblings, so current() is a

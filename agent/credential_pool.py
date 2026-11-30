@@ -2334,7 +2334,7 @@ class CredentialPool(CredentialPoolAdminMixin, CredentialPoolModelCooldownMixin)
 
     # ---- leases ------------------------------------------------------------
 
-    def acquire_lease(self, credential_id: Optional[str] = None) -> Optional[str]:
+    def acquire_lease(self, credential_id: Optional[str] = None, *, model: Optional[str] = None) -> Optional[str]:
         """Acquire a soft lease on a credential.
 
         With *credential_id*, lease that entry directly. Otherwise prefer the
@@ -2342,18 +2342,18 @@ class CredentialPool(CredentialPoolAdminMixin, CredentialPoolModelCooldownMixin)
         every credential is at the soft cap, still return the least-leased
         one instead of blocking.
         """
-        chosen_id, pending_refresh = self._acquire_lease_under_lock(credential_id)
+        chosen_id, pending_refresh = self._acquire_lease_under_lock(credential_id, model=model)
         if pending_refresh:
             self._refresh_pending_entries(pending_refresh)
             # Mirror select(): a pool whose entries all needed a deferred
             # refresh must retry once they are back in rotation, or the caller
             # sees "no credentials available" after a successful refresh.
             if chosen_id is None:
-                chosen_id, _ = self._acquire_lease_under_lock(credential_id)
+                chosen_id, _ = self._acquire_lease_under_lock(credential_id, model=model)
         return chosen_id
 
     def _acquire_lease_under_lock(
-        self, credential_id: Optional[str],
+        self, credential_id: Optional[str], *, model: Optional[str] = None,
     ) -> tuple[Optional[str], list[PooledCredential]]:
         with self._lock:
             if credential_id:
@@ -2361,9 +2361,13 @@ class CredentialPool(CredentialPoolAdminMixin, CredentialPoolModelCooldownMixin)
                 self._current_id = credential_id
                 return credential_id, []
 
-            available, pending_refresh = self._available_entries(clear_expired=True, refresh=True)
+            # Same model-scoped cooldowns and OAuth-first tier as select(): an unscoped lease treats any
+            # per-model cooldown as blocking and would hand a subagent the API key while OAuth is healthy.
+            available, pending_refresh = self._available_entries(clear_expired=True, refresh=True, model=model)
             if not available:
                 return None, pending_refresh
+            from agent.anthropic_auth_policy import prefer_oauth_entries
+            available = prefer_oauth_entries(self.provider, available)
 
             below_cap = [e for e in available if self._active_leases.get(e.id, 0) < self._max_concurrent]
             chosen = min(
