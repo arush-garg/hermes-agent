@@ -76,3 +76,34 @@ class TestClarifyBatchPanelHeight:
         rendered = _rendered(cli, 100, lines)
         assert rendered.count("\n") <= lines - 6  # _PANEL_RESERVED_BELOW
         assert "CHOICE_3_TOKEN" in rendered
+
+    def test_long_single_question_keeps_its_opening_words(self):
+        """A long question with long choices overflows a short pane; the slice used to end at
+        the last choice and cut the question's opening sentences, so it read mid-sentence. The
+        panel now widens to the terminal before slicing, so the whole question fits."""
+        cli = _make_cli(
+            ["QUESTION_HEAD_TOKEN " + _QUESTION + " " + _QUESTION + " QUESTION_TAIL_TOKEN"],
+            {},
+            [f"CHOICE_{i}_TOKEN " + "long label " * 12 for i in range(4)],
+            active=0,
+        )
+        lines = 24
+        rendered = _rendered(cli, 100, lines)
+        assert rendered.count("\n") <= lines - 6  # _PANEL_RESERVED_BELOW
+        assert "QUESTION_HEAD_TOKEN" in rendered
+        assert "QUESTION_TAIL_TOKEN" in rendered
+        assert "CHOICE_0_TOKEN" in rendered  # the selected choice
+        assert "↓" in rendered  # choices below the fold are signposted
+
+    def test_moving_to_a_hidden_choice_scrolls_it_into_view(self):
+        cli = _make_cli(
+            ["QUESTION_HEAD_TOKEN " + _QUESTION],
+            {},
+            [f"CHOICE_{i}_TOKEN " + "long label " * 12 for i in range(4)],
+            active=0,
+        )
+        cli._clarify_state["selected"] = 3
+        lines = 24
+        rendered = _rendered(cli, 100, lines)
+        assert rendered.count("\n") <= lines - 6  # _PANEL_RESERVED_BELOW
+        assert "CHOICE_3_TOKEN" in rendered

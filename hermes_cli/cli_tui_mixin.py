@@ -43,7 +43,7 @@ from hermes_cli import cli_enter_burst as _enter_burst
 from hermes_cli.cli_enter_burst import RAPID_INPUT_ENTER_WINDOW_S as _RAPID_INPUT_ENTER_WINDOW_S
 from hermes_cli.cli_footer_split import FooterSplit
 from hermes_cli.cli_panel import _Panel
-from hermes_cli.cli_tui_wrap import _prefix_wrapped_rows, _wrap_rows
+from hermes_cli.cli_tui_wrap import _clarify_viewport, _prefix_wrapped_rows, _wrap_rows
 
 # Rows below an overlay panel taken by spinner/tool-progress, status bar, input, separators and
 # prompt symbol (measured ~6 during live PTY approval prompts) — shared by every panel budget.
@@ -445,6 +445,8 @@ class CLITuiMixin:
             focus = {}
             for idx, entry in enumerate(questions_list):
                 answered = entry["qid"] in answers
+                if idx == active:
+                    focus["start"] = len(rows)
                 marker = "✓" if answered else ("▸" if idx == active else "·")
                 row_style = 'class:clarify-selected' if idx == active else 'class:clarify-choice'
                 for wrapped in _wrap_panel_text(f"{marker} {entry['question']}", width, subsequent_indent="  "):
@@ -500,16 +502,15 @@ class CLITuiMixin:
         preview_rows, _ = _status_rows(60)
         box_width = _panel_box_width(title, [header] + [text for _, text in preview_rows])
         rows, focus = _status_rows(max(8, box_width - 2))
-        # The panel is an unsized Window, so rows past the viewport are clipped from the
-        # bottom, which is where the active question's choices sit. When the body does not
-        # fit, show the slice that ends with those choices and always holds the selected one.
-        # Top rule, header and bottom rule take three rows.
+        # The panel is an unsized Window: rows past the viewport would be clipped from the bottom,
+        # where the choices sit. Top rule, header and bottom rule take three rows. A body too tall
+        # for the pane first spends the terminal's width, then is sliced.
         budget = max(1, _term_rows() - _PANEL_RESERVED_BELOW - 3)
-        if len(rows) > budget and "end" in focus:
-            sel_start, _sel_end = focus.get("selected", (focus["end"] - 1, focus["end"]))
-            first = min(sel_start, focus["end"] - budget)
-            first = max(0, min(first, len(rows) - budget))
-            rows = rows[first:first + budget]
+        if len(rows) > budget:
+            wide_rows, _ = _status_rows(shutil.get_terminal_size((100, 24)).columns)
+            box_width = _panel_box_width(title, [header] + [text for _, text in wide_rows], max_width=10_000)
+            rows, focus = _status_rows(max(8, box_width - 2))
+        rows = _clarify_viewport(rows, focus, budget, 'class:clarify-choice')
 
         panel = _Panel('class:clarify-border', box_width, title, 'class:clarify-title')
         panel.row('class:clarify-question', header)
