@@ -1093,6 +1093,9 @@ def _init_session_state(agent, session_id, session_db, parent_session_id, reason
     agent.session_start = datetime.now()
     agent.session_id = session_id or new_session_id(agent.session_start)
     _publish_session_id(agent.session_id)
+    # Monitor ticks outside the gateway steer the in-process agent registered here (weakref).
+    from tools.monitor_tool import register_agent as _register_monitor_agent
+    _register_monitor_agent(agent.session_id, agent)
 
     # ~/.hermes/sessions/ — kept unconditionally for request_dump_*.json debug breadcrumbs.
     agent.logs_dir = get_hermes_home() / "sessions"

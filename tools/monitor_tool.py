@@ -2,9 +2,11 @@
 Periodic monitor tools for Hermes Agent.
 
 Exposes ``add_monitor`` and ``delete_monitors`` — tools that let the agent
-inject periodic steer messages into its own conversation.  Each tick fires
-``agent.steer(text)`` so the message lands on the next tool result without
-interrupting the current tool call.
+inject periodic messages into its own conversation.  In a gateway session a tick
+goes through ``gateway/monitor_wake.py``: mid-turn it steers the running agent
+(the message lands on the next tool result without interrupting the current
+tool call); idle, it wakes the session with a new turn.  Outside the gateway a
+tick steers the registered in-process agent.
 
 Monitor state is in-memory, keyed by unique UUID, and persisted to
 ``~/.hermes/monitors.json`` so monitors survive agent restarts.  Multiple
@@ -13,9 +15,11 @@ concurrent monitors per session are supported.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import os
+import sys
 import threading
 import uuid
 import weakref
@@ -42,6 +46,15 @@ _DELIVER_MODES = ("local", "discord", "disposable")
 # Sentinel disposable subagents emit when their check is uneventful so the
 # parent is never disturbed by a monitor that has nothing to report.
 _NO_ACTION_TOKEN = "[NO_ACTION]"
+# Longest a timer thread waits for the gateway loop to take one tick.
+_GATEWAY_DELIVERY_TIMEOUT = 60.0
+# Session-context vars naming the conversation a monitor was created in (gateway sessions only).
+_ROUTE_VARS = (
+    ("session_key", "HERMES_SESSION_KEY"), ("platform", "HERMES_SESSION_PLATFORM"),
+    ("chat_id", "HERMES_SESSION_CHAT_ID"), ("chat_type", "HERMES_SESSION_CHAT_TYPE"),
+    ("thread_id", "HERMES_SESSION_THREAD_ID"), ("user_id", "HERMES_SESSION_USER_ID"),
+    ("user_name", "HERMES_SESSION_USER_NAME"), ("scope_id", "HERMES_SESSION_SCOPE_ID"),
+)
 
 _lock = threading.Lock()
 _monitors: dict[str, MonitorState] = {}  # uuid -> MonitorState
@@ -63,6 +76,8 @@ class MonitorState:
     enabled: bool = True
     deliver: str = "local"  # "local" | "discord" | "disposable"
     subagent_context: Optional[str] = None  # system prompt for disposable subagent
+    # Gateway routing captured at creation (None outside a gateway session).
+    route: Optional[dict] = None
     # Runtime-only — never persisted to monitors.json.
     _live_subagent_id: Optional[str] = field(default=None, repr=False)
     _queued_spawn: bool = field(default=False, repr=False)
@@ -118,10 +133,9 @@ def restore_monitors(session_id: str) -> int:
     persisted = _load_persisted_monitors()
     restored = 0
     for entry in persisted:
-        # Match by prefix so monitors survive session restarts
-        # (stored session_id may be date-only prefix like 20260826
-        # while register_agent gets full ID like 20260826_220517_xxx)
-        if not entry.get("session_id", "").startswith(session_id[:8]):
+        # Exact match: a prefix match handed one session's monitors to every
+        # session created the same day (or sharing a ``local-xx`` prefix).
+        if entry.get("session_id", "") != session_id:
             continue
         if not entry.get("enabled", True):
             continue
@@ -211,6 +225,67 @@ def _cleanup_session(session_id: str) -> None:
         logger.info("Cleared %d monitor(s) for session %s", len(to_remove), session_id[:8])
 
 
+def _capture_route() -> Optional[dict]:
+    """Routing for the gateway conversation this tool call runs in, or None outside one."""
+    try:
+        from gateway.session_context import async_delivery_supported, get_session_env
+    except ImportError:
+        return None
+    if not async_delivery_supported():
+        return None
+    route = {key: get_session_env(var, "") or "" for key, var in _ROUTE_VARS}
+    if not route["platform"] or not (route["session_key"] or route["chat_id"]):
+        return None
+    return route
+
+
+def _gateway_runner():
+    """The serving GatewayRunner and its loop, or (None, None) when this process is not a gateway."""
+    ref = getattr(sys.modules.get("gateway.run"), "_gateway_runner_ref", None)
+    runner = ref() if callable(ref) else None
+    loop = getattr(runner, "_gateway_loop", None)
+    if runner is None or not getattr(runner, "_running", False) or loop is None or not loop.is_running():
+        return None, None
+    return runner, loop
+
+
+def _registered_agent(session_id: str):
+    with _lock:
+        ref = _agent_registry.get(session_id)
+    return ref() if ref is not None else None
+
+
+def _deliver(state: MonitorState, text: str) -> str:
+    """Hand *text* to the monitor's conversation: ``delivered``, ``skipped`` (try again next
+    tick) or ``gone`` (the conversation can no longer receive it; the monitor stops)."""
+    if state.route is not None:
+        runner, loop = _gateway_runner()
+        if runner is not None:
+            from agent.async_utils import safe_schedule_threadsafe
+            from gateway.monitor_wake import DELIVERED, GONE, deliver_monitor_tick
+            # Empty context: the wake's turn must not inherit this timer thread's context.
+            future = contextvars.Context().run(
+                safe_schedule_threadsafe,
+                deliver_monitor_tick(runner, state.route, state.session_id, text), loop,
+                logger=logger, log_message="Monitor tick scheduling failed",
+            )
+            if future is None:
+                return "skipped"
+            try:
+                outcome = future.result(timeout=_GATEWAY_DELIVERY_TIMEOUT)
+            except Exception:
+                logger.exception("Monitor [%s] gateway delivery failed", state.monitor_id[:8])
+                return "skipped"
+            if outcome in DELIVERED:
+                return "delivered"
+            return "gone" if outcome == GONE else "skipped"
+    agent = _registered_agent(state.session_id)
+    if agent is None:
+        return "gone"
+    agent.steer(text)
+    return "delivered"
+
+
 def _start_timer(state: MonitorState) -> None:
     """Start (or restart) the timer for a monitor state."""
     with state.lock:
@@ -273,8 +348,8 @@ def _spawn_disposable_subagent(state: MonitorState, parent_agent, tick: int) -> 
 
         if report and report != _NO_ACTION_TOKEN:
             try:
-                parent_agent.steer(f"[Monitor {monitor_id[:8]}] {report}")
-                logger.info("Disposable subagent reported back [%s]", monitor_id[:8])
+                outcome = _deliver(state, f"[Monitor {monitor_id[:8]}] {report}")
+                logger.info("Disposable subagent reported back [%s]: %s", monitor_id[:8], outcome)
             except Exception:
                 logger.exception(
                     "Failed to steer parent from disposable subagent [%s]", monitor_id[:8]
@@ -301,16 +376,15 @@ def _launch_disposable_for_monitor(state: MonitorState) -> None:
     If a subagent for this monitor is still running the tick is queued instead
     (depth-1: the most recent tick wins, older queued ticks collapse into it).
     """
-    with _lock:
-        ref = _agent_registry.get(state.session_id)
-    if ref is None:
-        logger.warning(
-            "No agent ref for session %s, skipping disposable spawn",
-            state.session_id[:8],
-        )
-        return
-
-    parent_agent = ref()
+    parent_agent = _registered_agent(state.session_id)
+    if parent_agent is None and state.route is not None:
+        # Gateway sessions: the session's cached agent carries the model/credentials to inherit.
+        runner, _loop = _gateway_runner()
+        if runner is not None:
+            from gateway.run import _AGENT_PENDING_SENTINEL, _cached_agent_for_hygiene
+            cached = _cached_agent_for_hygiene(runner, state.route.get("session_key") or "")
+            if cached is not None and cached is not _AGENT_PENDING_SENTINEL:
+                parent_agent = cached
     if parent_agent is None:
         logger.warning(
             "Parent agent GC'd for session %s, disabling monitor [%s]",
@@ -340,26 +414,12 @@ def _launch_disposable_for_monitor(state: MonitorState) -> None:
 
 
 def _tick_cb(monitor_id: str) -> None:
-    """Timer callback — inject the monitor message into the agent via steer."""
+    """Timer callback — deliver one tick to the monitor's conversation, then re-arm."""
     with _lock:
         state = _monitors.get(monitor_id)
-        ref = _agent_registry.get(state.session_id) if state is not None else None
     if state is None or not state.enabled:
         return
 
-    agent = None
-    if ref is not None:
-        agent = ref()
-
-    if agent is None:
-        logger.debug("Monitor tick: no agent for %s, disabling", monitor_id[:8])
-        with _lock:
-            if monitor_id in _monitors:
-                _monitors[monitor_id].enabled = False
-        return
-
-    # Read state under the per-monitor lock, but call agent.steer() outside
-    # it to avoid any potential ordering issues with steer's own internal lock.
     with state.lock:
         msg = state.message
         count = state.tick_count + 1
@@ -372,30 +432,26 @@ def _tick_cb(monitor_id: str) -> None:
 
     if state.deliver == "disposable":
         _launch_disposable_for_monitor(state)
-        if alive:
-            _start_timer(state)
-        else:
-            with _lock:
-                _monitors.pop(monitor_id, None)
-            logger.info("Monitor [%s] exhausted ticks, removed", monitor_id[:8])
-        return
+        alive = alive and state.enabled
+    else:
+        total = "" if ticks_left == -1 else f"/{count + ticks_left}"
+        text = (f"[Monitor {monitor_id[:8]} tick #{count}{total}] {msg}\n"
+                f"(Periodic monitor you set with add_monitor; call delete_monitors when it is no longer needed.)")
+        try:
+            outcome = _deliver(state, text)
+        except Exception:
+            logger.exception("Monitor tick #%d failed [%s]", count, monitor_id[:8])
+            outcome = "skipped"
+        logger.info("Monitor tick #%d [%s] for session %s: %s", count, monitor_id[:8], state.session_id[:8], outcome)
+        if outcome == "gone":
+            alive = False
 
-    # Inject the steer message (outside the monitor lock).
-    try:
-        steer_text = f"[Monitor #{count}] {msg}"
-        agent.steer(steer_text)
-        logger.info("Monitor tick #%d [%s] for session %s", count, monitor_id[:8], state.session_id[:8])
-    except Exception:
-        logger.exception("Monitor tick #%d failed [%s]", count, monitor_id[:8])
-        alive = False
-
-    # Schedule next tick or clean up.
-    if alive:
+    if alive and state.enabled:
         _start_timer(state)
     else:
         with _lock:
             _monitors.pop(monitor_id, None)
-        logger.info("Monitor [%s] exhausted ticks, removed", monitor_id[:8])
+        logger.info("Monitor [%s] stopped after %d tick(s)", monitor_id[:8], count)
 
 
 # ---------------------------------------------------------------------------
@@ -441,6 +497,11 @@ def handle_add_monitor(args: dict, **kw) -> str:
     if subagent_context is not None:
         subagent_context = str(subagent_context).strip() or None
 
+    route = _capture_route()
+    if route is None and _registered_agent(session_id) is None:
+        return json.dumps({"error": "This session cannot receive monitor ticks "
+                                    "(no gateway route and no live in-process agent)"})
+
     monitor_id = str(uuid.uuid4())
 
     state = MonitorState(
@@ -451,6 +512,7 @@ def handle_add_monitor(args: dict, **kw) -> str:
         ticks_remaining=ticks,
         deliver=deliver,
         subagent_context=subagent_context,
+        route=route,
     )
 
     with _lock:
@@ -472,6 +534,7 @@ def handle_add_monitor(args: dict, **kw) -> str:
         "ticks": ticks,
         "deliver": deliver,
         "subagent_context": subagent_context,
+        "delivery_path": "gateway" if route is not None else "in_process",
     })
 
 
