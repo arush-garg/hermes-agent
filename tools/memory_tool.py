@@ -41,7 +41,8 @@ def get_memory_dir() -> Path:
 
 
 from tools.memory_tool_store import (
-    ENTRY_DELIMITER, FAILURE_CLASS, MEMORY_BLOCK_HEADERS, PATCH_DROP_HINT, MemoryStore, _scan_memory_content)
+    APPROVAL_REPLAY, ENTRY_DELIMITER, FAILURE_CLASS, MEMORY_BLOCK_HEADERS, PATCH_DROP_HINT, MemoryStore,
+    _scan_memory_content)
 
 
 def load_on_disk_store() -> MemoryStore:
@@ -354,14 +355,31 @@ def apply_memory_pending(payload: dict[str, Any], store: MemoryStore) -> dict[st
     """Replay a staged write against the store, bypassing the gate (/memory approve). A
     replace/remove applies to exactly its pinned ``matched_entry`` or is refused; a record
     staged before pinning has no verifiable target, so it is refused rather than replayed by
-    old_text (which could hit a newer entry the approver never saw)."""
+    old_text (which could hit a newer entry the approver never saw).
+
+    The replay runs outside the model's per-turn retry cap, so each failure keeps its own
+    reason. A refusal that no later approval can fix (pinned entry gone, or never pinned)
+    carries ``never_applies: True`` so ``/memory approve all`` can group those records."""
+    replay, failure = APPROVAL_REPLAY.set(True), FAILURE_CLASS.set("other")
+    try:
+        result = _replay_memory_pending(payload, store)
+        if not result.get("success") and FAILURE_CLASS.get() == "stale_entry":
+            result["never_applies"] = True
+        return result
+    finally:
+        FAILURE_CLASS.reset(failure)
+        APPROVAL_REPLAY.reset(replay)
+
+
+def _replay_memory_pending(payload: dict[str, Any], store: MemoryStore) -> dict[str, Any]:
     action, target = payload.get("action"), payload.get("target")
     target_error = _memory_target_error(store, target, payload.get("operations"))
     if target_error is not None:
         return target_error
     if any(not op.get("matched_entry") for op in destructive_ops(payload)):
-        return {"success": False, "error": "This destructive pending write predates entry pinning and cannot be "
-                                           "verified; nothing was applied. Reject it and recreate the change."}
+        return {"success": False, "never_applies": True,
+                "error": "This destructive pending write predates entry pinning and cannot be "
+                         "verified; nothing was applied. Reject it and recreate the change."}
     if action == "batch":
         return store.apply_batch(target, payload.get("operations") or [])
     if action not in _STORE_ACTIONS:

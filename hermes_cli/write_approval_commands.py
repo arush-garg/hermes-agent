@@ -76,7 +76,7 @@ def _approve(subsystem: str, rest: list[str], memory_store) -> str:
             return f"No pending {subsystem} write with id '{target}'."
         targets = [rec]
 
-    applied, failed, overwritten, patched, removed = 0, [], [], [], []
+    applied, failed, never, overwritten, patched, removed = 0, [], [], [], [], []
     for rec in targets:
         ok, msg, result = _apply_one(subsystem, rec, memory_store)
         if ok:
@@ -85,6 +85,10 @@ def _approve(subsystem: str, rest: list[str], memory_store) -> str:
             overwritten.extend(f"  {rec['id']}: {text}" for text in _changed_entries(result, "replaced"))
             patched.extend(f"  {rec['id']}: {text}" for text in _changed_entries(result, "patched"))
             removed.extend(f"  {rec['id']}: {text}" for text in _changed_entries(result, "removed"))
+        elif result.get("never_applies") and len(targets) > 1:
+            # Each such refusal repeats the whole entry it was pinned to; in a bulk approve
+            # list only the ids, since none of them can apply on any later attempt either.
+            never.append(rec["id"])
         else:
             failed.append(f"{rec['id']}: {msg}")
 
@@ -101,6 +105,11 @@ def _approve(subsystem: str, rest: list[str], memory_store) -> str:
     if removed:
         out.append("Removed entry (re-add anything you still need):")
         out.extend(removed)
+    if never:
+        out.append(f"Can never apply ({len(never)}): the entry each write was staged against has changed "
+                   f"since, or was never recorded. Still pending: drop them with /{subsystem} reject <id>, "
+                   f"or /{subsystem} reject all to clear everything still pending:")
+        out.append("  " + ", ".join(never))
     if failed:
         out.append("Failed:")
         out.extend(f"  {f}" for f in failed)

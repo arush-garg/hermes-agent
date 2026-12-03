@@ -35,6 +35,9 @@ def _scan_memory_content(content: str) -> Optional[str]:
 # Why the last refusal/failure in this context happened, for the shared metric only (a closed name from
 # shared_metrics_contract.MEMORY_OP_FAILURE_CLASSES); never part of the result the model sees.
 FAILURE_CLASS: ContextVar[str] = ContextVar("memory_failure_class", default="other")
+# Set while /memory approve replays staged writes: a human approving a queue is not the model
+# looping on retries, so the per-turn retry cap must neither count nor mask those failures.
+APPROVAL_REPLAY: ContextVar[bool] = ContextVar("memory_approval_replay", default=False)
 _BACKUP_FAILED = " (BACKUP FAILED — file unchanged on disk)"
 
 
@@ -211,6 +214,8 @@ class MemoryStore:
         looping memory calls and proceeds to answer the user — a failed memory side effect must never block
         the turn's reply (#42405).
         """
+        if APPROVAL_REPLAY.get():
+            return response
         self._consolidation_failures += 1
         if self._consolidation_failures <= self._MAX_CONSOLIDATION_FAILURES_PER_TURN:
             return response
