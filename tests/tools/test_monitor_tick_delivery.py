@@ -181,7 +181,8 @@ async def test_a_tick_wakes_an_idle_local_cli_session(tmp_path, monkeypatch):
         await authority.attach(viewer, ref)
         await authority.submit(viewer, Submission("typed", ref, {"text": "start the pilots"}, "queue"))
         await async_wait_until(lambda: turns, timeout=10, what="the typed turn")
-        sid = runner.session_store.peek_session_id(live.route)
+        # The id the turn's agent passes the tool: the local session's own id.
+        sid = ref.session_id
         src = live.source
         tokens = set_session_vars(platform=src.platform.value, chat_id=src.chat_id,
                                   chat_type=str(src.chat_type or ""), user_id=str(src.user_id or ""),
