@@ -143,6 +143,64 @@ async def test_a_tick_steers_a_running_turn_instead_of_queueing_one(monkeypatch)
     assert executed == ['long task'], 'a steered tick must not also queue a turn'
 
 
+@pytest.mark.asyncio
+async def test_a_tick_wakes_an_idle_local_cli_session(tmp_path, monkeypatch):
+    """The CLI/TUI surface: a local session hosted by the gateway's SessionAuthority."""
+    import gateway.run as gateway_run
+    from gateway.config import GatewayConfig
+    from gateway.run import GatewayRunner
+    from gateway.session_authority import initialize_session_authority
+    from gateway.session_context import clear_session_vars, set_session_vars
+    from gateway.session_contract import SessionActor, Submission
+    from gateway.session_local import create_local_session
+    from hermes_state import SessionDB
+    from tools.registry import registry
+    import tools.monitor_tool  # registers the tool
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    runner = GatewayRunner(GatewayConfig(sessions_dir=tmp_path / "sessions"))
+    db = SessionDB(tmp_path / "state.db")
+    runner.session_store._db = runner._session_db = db
+    authority = await initialize_session_authority(runner, profile_id="default", instance_id="owner", db=db)
+    monkeypatch.setattr(gateway_run, "_gateway_runner_ref", weakref.ref(runner))
+    monkeypatch.setattr(runner, "_gateway_loop", asyncio.get_running_loop(), raising=False)
+    monkeypatch.setattr(runner, "_running", True, raising=False)
+    turns = []
+
+    async def answer(event):
+        turns.append(event.text)
+        return "ok"
+    monkeypatch.setattr(runner, "_handle_message", answer)
+    sid = None
+    try:
+        viewer = SessionActor("test-owner", "default", frozenset(
+            {"session:create", "session:submit", "session:read", "session:approve"}), "viewer")
+        ref = create_local_session(authority, viewer, dict(request_id="cli", source="cli", model="fixture",
+                                                          toolsets=[]))
+        live = authority.sessions[ref.session_id]
+        await authority.attach(viewer, ref)
+        await authority.submit(viewer, Submission("typed", ref, {"text": "start the pilots"}, "queue"))
+        await async_wait_until(lambda: turns, timeout=10, what="the typed turn")
+        sid = runner.session_store.peek_session_id(live.route)
+        src = live.source
+        tokens = set_session_vars(platform=src.platform.value, chat_id=src.chat_id,
+                                  chat_type=str(src.chat_type or ""), user_id=str(src.user_id or ""),
+                                  session_key=live.route, session_id=sid)
+        try:
+            result = json.loads(registry.dispatch(
+                "add_monitor", {"message": "check the pilots", "interval_seconds": 1, "ticks": 1},
+                session_id=sid))
+        finally:
+            clear_session_vars(tokens)
+        assert result.get("success"), result
+        await async_wait_until(lambda: any("check the pilots" in t for t in turns), timeout=20,
+                               what="the monitor tick to start a local turn")
+    finally:
+        if sid:
+            _clear_monitors(sid)
+        db.close()
+
+
 def test_outside_the_gateway_a_tick_steers_the_registered_agent():
     from tools.monitor_tool import register_agent, unregister_agent
     from tools.registry import registry
