@@ -21,6 +21,7 @@ from agent.credential_pool import (
 from agent.credential_pool_admin import CredentialNotSavedError
 import hermes_cli.auth as auth_mod
 from hermes_cli.auth import PROVIDER_REGISTRY
+from hermes_cli.auth_store_recovery import AuthStoreCorruptError
 from hermes_cli.auth_plugin_providers import (
     canonical_registry_rows, dispatch_plugin_auth, is_refreshable_oauth_provider, plugin_missing_auth_handler_error)
 from hermes_constants import OPENROUTER_BASE_URL
@@ -921,7 +922,13 @@ _AUTH_ACTIONS = {
 
 def auth_command(args) -> None:
     handler = _AUTH_ACTIONS.get(getattr(args, "auth_action", ""))
-    if handler is not None:
-        handler(args)
-    else:
-        _interactive_auth()  # no subcommand
+    try:
+        if handler is not None:
+            handler(args)
+        else:
+            _interactive_auth()  # no subcommand
+    except AuthStoreCorruptError as exc:
+        # A corrupt store is a data-integrity event the operator must act on, not a crash to
+        # scroll past: name the preserved copy and the recovery, and exit non-zero.
+        print(f"error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
