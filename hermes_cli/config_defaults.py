@@ -729,11 +729,11 @@ DEFAULT_CONFIG = {
         # Opt-in: write the next summary in the background near the trigger; compaction uses (or waits for) it if it still covers the same messages.
         "prepare_ahead": False,
     },
-    # Anthropic prompt caching (Claude via OpenRouter or native API). cache_ttl: "5m" | "1h" | "auto"
-    # (auto = 1h for human-paced sessions — cli/tui/desktop/messaging — and 5m for subagent, cron,
-    # oneshot, webhook, kanban, api, tool, batch); other non-falsy values are ignored; falsy (false, null, "off",
-    # "disabled", "no", "none") disables caching.
+    # Anthropic prompt caching (Claude via OpenRouter or native API). cache_ttl: "5m" | "1h" | "auto" (auto = 1h for
+    # human-paced sessions — cli/tui/desktop/messaging — and 5m for subagent, cron, oneshot, webhook, kanban, api,
+    # tool, batch); another duration snaps to the nearest tier with a warning; falsy (false, null, "off", "disabled", "no", "none") disables caching.
     "prompt_caching": {"cache_ttl": "5m"},
+    "monitor": {"watcher_provider": "", "watcher_model": "", "watcher_timeout_seconds": 300, "free_providers": [], "self_wake_min_quota_left": None},  # add_monitor: watcher_* = route ("" = session default) and seconds per run of deliver="disposable" watchers; free_providers = ticks cost nothing; self_wake_min_quota_left = % of every subscription limit that must be left for a conversation to wake itself unwarned (null = ask first)
     # OpenRouter settings. response_cache: X-OpenRouter-Cache header — identical requests return
     # cached responses at zero billing; independent of Anthropic prompt caching. response_cache_ttl:
     # seconds (1-86400), only used when response_cache is on. min_coding_score (0.0-1.0):

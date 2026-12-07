@@ -190,10 +190,10 @@ class TestAuxFallbackReplanThreadsTtl:
         )
         assert arh.configured_cache_ttl() == "5m"
 
-    def test_configured_cache_ttl_none_for_disabled_or_unknown(self, monkeypatch):
+    def test_configured_cache_ttl_none_for_disabled(self, monkeypatch):
         import agent.agent_runtime_helpers as arh
 
-        for value in ("off", False, None, "2h"):
+        for value in ("off", False, None):
             monkeypatch.setattr(
                 "hermes_cli.config.load_config_readonly",
                 lambda value=value: {"prompt_caching": {"cache_ttl": value}},

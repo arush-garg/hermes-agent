@@ -6,10 +6,14 @@ breakpoint plus the last 3 messages). All markers share one TTL (5m or 1h).
 """
 
 import copy
+import logging
+import re
 from dataclasses import dataclass
 from typing import Any, Dict, List
 
 from agent.prompt_cache_boundary import find_stable_prefix
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -173,6 +177,90 @@ def effective_cache_ttl(ttl: str | None, *, model: str = "", provider: str = "")
     if provider_lower in MEASURED_1H_PROVIDERS:
         return "5m" if _flat_model(model) in NO_1H_TIER_MODELS else "1h"
     return "5m" if is_qwen_model(model) or provider_lower in ALIBABA_FAMILY_PROVIDERS else "1h"
+
+
+# ``prompt_caching.cache_ttl`` only accepts the "5m"/"1h" tiers (plus "auto"); a duration the
+# operator writes ("30m", "2h", 1800) used to silently behave as 5m. normalize_cache_ttl snaps
+# such values to the nearest supported tier instead, with a warning naming the value.
+CACHE_TTL_5M = "5m"
+CACHE_TTL_1H = "1h"
+SUPPORTED_CACHE_TTLS = (CACHE_TTL_5M, CACHE_TTL_1H)
+# Boundary between the tiers: at or below 300 s the 5m tier already covers the requested window.
+CACHE_TTL_5M_MAX_SECONDS = 300
+_DISABLED_CACHE_TTL_WORDS = frozenset({"off", "false", "disabled", "no", "none"})
+_DURATION_UNIT_SECONDS = {
+    "s": 1, "sec": 1, "secs": 1, "second": 1, "seconds": 1,
+    "m": 60, "min": 60, "mins": 60, "minute": 60, "minutes": 60,
+    "h": 3600, "hr": 3600, "hrs": 3600, "hour": 3600, "hours": 3600,
+}
+_DURATION_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([a-z]+)")
+
+
+def _cache_ttl_means_disabled(value) -> bool:
+    # Duplicated from agent_runtime_helpers.cache_ttl_means_disabled: importing that module at
+    # module level would be a cycle (it imports this module, lazily, from its own functions).
+    if value in SUPPORTED_CACHE_TTLS:
+        return False
+    return value is False or value is None or str(value).lower() in _DISABLED_CACHE_TTL_WORDS
+
+
+def _duration_seconds(value) -> float | None:
+    """Seconds for a duration value ("30m", "10 min", "45min", "2h", "90s", "1800", 1800 as int
+    seconds); None when the value is not a plain duration."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if not isinstance(value, str):
+        return None
+    text = value.strip().lower()
+    if text.isdigit():
+        return float(text)
+    match = _DURATION_RE.fullmatch(text)
+    if match is None:
+        return None
+    unit_seconds = _DURATION_UNIT_SECONDS.get(match.group(2))
+    return None if unit_seconds is None else float(match.group(1)) * unit_seconds
+
+
+def normalize_cache_ttl(value) -> tuple[str | None, str | None]:
+    """(tier, warning). tier is "5m" | "1h" | "auto" | None (None = caching disabled).
+
+    "5m"/"1h"/"auto" pass through unchanged with no warning; disable values (same predicate as
+    ``agent_runtime_helpers.cache_ttl_means_disabled``) give (None, None); a duration snaps to
+    "5m" when <= 300 s else "1h", with a warning naming the given value, the chosen tier and
+    the supported tiers; anything unparseable falls back to ("5m", warning).
+    """
+    if value in SUPPORTED_CACHE_TTLS or value == AUTO_CACHE_TTL:
+        return value, None
+    if _cache_ttl_means_disabled(value):
+        return None, None
+    seconds = _duration_seconds(value)
+    if seconds is None:
+        return CACHE_TTL_5M, (
+            f"prompt_caching.cache_ttl: unsupported value {value!r}; using '{CACHE_TTL_5M}'. "
+            f"Supported tiers: '5m', '1h' (or 'auto')."
+        )
+    tier = CACHE_TTL_5M if seconds <= CACHE_TTL_5M_MAX_SECONDS else CACHE_TTL_1H
+    return tier, (
+        f"prompt_caching.cache_ttl: unsupported value {value!r} ({seconds:g}s); "
+        f"snapped to '{tier}'. Supported tiers: '5m' (<= {CACHE_TTL_5M_MAX_SECONDS}s), "
+        f"'1h' (> {CACHE_TTL_5M_MAX_SECONDS}s), or 'auto'."
+    )
+
+
+_WARNED_CACHE_TTLS: set[str] = set()
+
+
+def resolve_cache_ttl_tier(value, auto: str | None = None) -> str | None:
+    """The tier a config reader should use for ``prompt_caching.cache_ttl``: ``normalize_cache_ttl``
+    with its warning logged once per process and value. ``auto`` resolves to *auto*, because only
+    the caller knows who paces the session (stub paths pass None and take the 5m default)."""
+    tier, warning = normalize_cache_ttl(value)
+    if warning and repr(value) not in _WARNED_CACHE_TTLS:
+        _WARNED_CACHE_TTLS.add(repr(value))
+        logger.warning(warning)
+    return auto if tier == AUTO_CACHE_TTL else tier
 
 
 def _apply_system_cache_markers(
