@@ -48,6 +48,8 @@ class DurableTurnLease:
         # admission, then a timestamp taken BEFORE each successful renewal (the store stamps expiry
         # before its lock wait). Only a successful renewal moves it.
         self._authority_deadline = time.time() + LEASE_TTL_SECONDS if expires_at is None else expires_at
+        # Wall-clock start of a disk-full renewal outage; None while renewals land (or fail otherwise).
+        self._disk_full_since: Optional[float] = None
         self.stop = threading.Event()
         self.refresh_interval = float(getattr(agent, "_session_turn_lease_refresh_interval", 60.0))
         self._lock = threading.Lock()
@@ -219,7 +221,11 @@ class DurableTurnLease:
         # write lock past expiry keeps this turn running while a successor reclaims the row. The
         # margin covers one BEGIN IMMEDIATE that blocks in SQLite's busy handler past the patience.
         patience = self._authority_deadline - _REFRESH_EXPIRY_MARGIN_S - started
-        if patience <= 0:
+        if self._disk_full_since is not None:
+            # A full disk is not a contender: no successor can take the row while nothing can be
+            # written, and continuity beats the fence. Keep renewing until a write lands.
+            patience = _REFRESH_WRITE_PATIENCE_S
+        elif patience <= 0:
             return self._stop_on_exhausted_authority()
         try:
             if self.db.refresh_session_turn_lease(
@@ -227,6 +233,10 @@ class DurableTurnLease:
                 patience_s=min(_REFRESH_WRITE_PATIENCE_S, patience),
             ):
                 self._authority_deadline = started + LEASE_TTL_SECONDS
+                if self._disk_full_since is not None:
+                    logger.warning("Session turn lease renewed after the disk-full outage: %s",
+                                   self._current_session_id())
+                    self._disk_full_since = None
                 return None
             if self.stop.is_set():
                 return False
@@ -239,7 +249,7 @@ class DurableTurnLease:
                 return False
             from hermes_state_errors import is_sqlite_lock_error
 
-            if is_sqlite_lock_error(exc):
+            if is_sqlite_lock_error(exc) and self._disk_full_since is None:
                 # The scheduler will not try again until one interval from now. If that attempt
                 # could not finish before the row expiry, stop before a successor can claim it.
                 if time.time() + self.refresh_interval + _REFRESH_EXPIRY_MARGIN_S >= self._authority_deadline:
@@ -248,6 +258,16 @@ class DurableTurnLease:
                     "Session turn lease refresh hit a SQLite lock; will retry: %s",
                     self._current_session_id(),
                 )
+                return None
+            from agent.disk_full_continue import is_disk_full_failure
+
+            if self._disk_full_since is not None or is_disk_full_failure(exc):
+                # The session keeps running; the next tick retries the renewal.
+                if self._disk_full_since is None:
+                    self._disk_full_since = started
+                    logger.warning("Disk full: session turn lease could not be renewed; the turn keeps "
+                                   "running and retries every %.0fs (%s): %s",
+                                   self.refresh_interval, self._current_session_id(), exc)
                 return None
             logger.warning(
                 "Failed to refresh session turn lease: %s", self._current_session_id(), exc_info=True,
@@ -344,11 +364,24 @@ def admit_durable_turn_lease(
         )
 
     authority_floor = time.time()  # every acquisition attempt stamps its expiry after this instant
-    if not db.acquire_session_turn_lease(
-        session_id, holder, ttl_seconds=LEASE_TTL_SECONDS, wait_seconds=LEASE_WAIT_SECONDS,
-        on_wait=_on_wait, on_contended=_on_contended,
-        should_abort=lambda: getattr(agent, "_interrupt_requested", False),
-    ):
+    try:
+        acquired = db.acquire_session_turn_lease(
+            session_id, holder, ttl_seconds=LEASE_TTL_SECONDS, wait_seconds=LEASE_WAIT_SECONDS,
+            on_wait=_on_wait, on_contended=_on_contended,
+            should_abort=lambda: getattr(agent, "_interrupt_requested", False),
+        )
+    except Exception as exc:
+        from agent.disk_full_continue import is_disk_full_failure, note_disk_full_continue
+
+        if not is_disk_full_failure(exc):
+            raise
+        # A full disk must not refuse the user's message: run this turn without the cross-process
+        # fence (no other writer can take the row while nothing can be written). The transcript is
+        # held in memory and written by the first flush that lands.
+        logger.warning("Disk full: running turn without a session turn lease (%s): %s", session_id, exc)
+        note_disk_full_continue(agent, stage="turn start")
+        return admission
+    if not acquired:
         admission.early_result = _lease_not_acquired_result(agent, session_id, conversation_history,
                                                             waited=announced)
         return admission

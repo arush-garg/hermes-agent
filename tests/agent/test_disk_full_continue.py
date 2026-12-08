@@ -153,3 +153,49 @@ def test_tool_progress_flush_locked_still_marks_turn_failed(plenty_of_disk):
 
     assert _flush_session_db_after_tool_progress(agent, [], stage="tool result") is False
     assert agent._incremental_persistence_failed is True
+
+
+# --- held rows and the recovery notice ---------------------------------------------------
+
+def test_session_row_missing_on_a_nearly_full_disk_continues(no_disk):
+    # A brand-new session whose row could not be created: every insert fails its foreign key.
+    agent = MagicMock(_last_persistence_error_cause="session_row_missing")
+    assert dfc.should_continue_without_persistence(agent) is True
+
+
+def test_session_row_missing_with_free_disk_still_fails_closed(plenty_of_disk):
+    agent = MagicMock(_last_persistence_error_cause="session_row_missing")
+    assert dfc.should_continue_without_persistence(agent) is False
+
+
+def test_is_disk_full_failure_classifies_raw_errors(plenty_of_disk):
+    assert dfc.is_disk_full_failure(sqlite3.OperationalError("database or disk is full")) is True
+    assert dfc.is_disk_full_failure(OSError(28, "No space left on device")) is True
+    assert dfc.is_disk_full_failure(sqlite3.OperationalError("database is locked")) is False
+    assert dfc.is_disk_full_failure(sqlite3.DatabaseError("database disk image is malformed")) is False
+
+
+def test_first_successful_flush_after_an_outage_announces_recovery_once(plenty_of_disk):
+    agent = _make_agent()
+    agent._emit_warning = MagicMock()
+    dfc.note_disk_full_continue(agent, stage="tool call")
+    assert agent._disk_full_pending is True
+    agent._emit_warning.reset_mock()
+
+    with patch.object(type(agent), "_flush_messages_to_session_db_unlocked", return_value=True):
+        assert agent._flush_messages_to_session_db([]) is True
+        assert agent._flush_messages_to_session_db([]) is True
+
+    agent._emit_warning.assert_called_once()
+    assert "available again" in agent._emit_warning.call_args[0][0]
+    assert agent._disk_full_pending is False
+
+
+def test_failed_flush_does_not_announce_recovery(no_disk):
+    agent = _make_agent()
+    agent._emit_warning = MagicMock()
+    agent._disk_full_pending = True
+    with patch.object(type(agent), "_flush_messages_to_session_db_unlocked", return_value=False):
+        assert agent._flush_messages_to_session_db([]) is False
+    agent._emit_warning.assert_not_called()
+    assert agent._disk_full_pending is True

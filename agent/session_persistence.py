@@ -543,7 +543,12 @@ class SessionPersistenceMixin:
     def _flush_messages_to_session_db(self, messages: list[dict], conversation_history: Optional[list[dict]] = None):
         """Serialize direct and turn-boundary session flushes per agent."""
         with _persist_lock(self):
-            return self._flush_messages_to_session_db_unlocked(messages, conversation_history)
+            flushed = self._flush_messages_to_session_db_unlocked(messages, conversation_history)
+        if flushed is True and getattr(self, "_disk_full_pending", False) is True:
+            # Rows held in memory through a full-disk outage just landed: say so once.
+            from agent.disk_full_continue import note_persistence_recovered
+            note_persistence_recovered(self)
+        return flushed
 
     def _flush_messages_to_session_db_unlocked(
         self, messages: list[dict], conversation_history: Optional[list[dict]] = None, _adoption_budget: int = 1,

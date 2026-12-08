@@ -144,20 +144,14 @@ def run_tool_round(
 
     if _tool_turn_persisted is False:
         # Canonical append failed: never project the row or run tools from process-only
-        # state; break rather than retry. No recorded cause means genuinely unknown.
-        if getattr(agent, "_last_persistence_error_cause", None) is None:
-            agent._last_persistence_error_cause = "unknown"
-        from agent.disk_full_continue import note_disk_full_continue, should_continue_without_persistence
-        if should_continue_without_persistence(agent):
-            # Full disk: the work matters more than the log. The rows stay unmarked, so the
-            # next successful flush writes them.
-            note_disk_full_continue(agent, stage="tool call")
-            _tool_turn_persisted = None
-    if _tool_turn_persisted is False:
-        _turn_exit_reason = "session_persistence_failed"
-        final_response = ""
-        failed = True
-        return _verdict("break")
+        # state; break rather than retry. A full disk is the exception: the work matters
+        # more than the log, and the unmarked rows are written by the next successful flush.
+        from agent.disk_full_continue import continue_after_failed_flush
+        if not continue_after_failed_flush(agent, stage="tool call"):
+            _turn_exit_reason = "session_persistence_failed"
+            final_response = ""
+            failed = True
+            return _verdict("break")
 
     # A UI must never observe an assistant/tool-call row that is only an in-memory
     # projection: emit interim commentary after the DB append.

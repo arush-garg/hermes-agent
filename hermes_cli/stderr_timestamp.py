@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import re
 import signal
 import subprocess
 import sys
 import threading
+from collections import deque
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
@@ -48,18 +50,99 @@ def _open_log(log_path: Path) -> TextIO:
     return log_path.open("a", encoding="utf-8", buffering=1)
 
 
+# Lines held in memory while the log cannot be written (full disk, EIO, revoked mount). Bounded so
+# a long outage costs memory, not the process: past the cap the oldest held lines are dropped.
+_HELD_BYTES_CAP = 8 * 1024 * 1024
+
+
+class _ResilientLineSink:
+    """Timestamped line writer that never raises.
+
+    The wrapper is the launchd job's process: if it dies, launchd SIGTERMs the whole process
+    group and the gateway with it (every live session and subagent). A full disk used to do
+    exactly that, because the log write raised ENOSPC out of the stderr pump. Here a failed
+    write holds the line in memory and the pump keeps draining the child's pipe (a pump that
+    stops reading would block the gateway on its next write). Held lines are written, oldest
+    first, as soon as a write succeeds again.
+    """
+
+    def __init__(self, opener) -> None:
+        self._opener = opener
+        self._file: TextIO | None = None
+        self._held: deque[str] = deque()
+        self._held_bytes = 0
+        self._dropped = 0
+        self._failures = 0
+
+    def write_line(self, line: str) -> None:
+        self._hold(stamp_line(line))
+        self._drain()
+
+    def close(self) -> None:
+        self._drain()
+        if self._file is not None:
+            with contextlib.suppress(OSError, ValueError):
+                self._file.close()
+            self._file = None
+
+    def _hold(self, stamped: str) -> None:
+        self._held.append(stamped)
+        self._held_bytes += len(stamped)
+        while self._held_bytes > _HELD_BYTES_CAP and len(self._held) > 1:
+            self._held_bytes -= len(self._held.popleft())
+            self._dropped += 1
+
+    def _drain(self) -> None:
+        if not self._held:
+            return
+        try:
+            out = self._file
+            if out is None:
+                out = self._file = self._opener()
+            if self._failures:
+                notice = (f"log writes failed {self._failures} time(s) (disk full?); "
+                          f"{len(self._held)} held line(s) follow")
+                if self._dropped:
+                    notice += f", {self._dropped} older line(s) dropped"
+                out.write(stamp_line(f"[stderr_timestamp] {notice}"))
+            while self._held:
+                out.write(self._held[0])
+                self._held_bytes -= len(self._held.popleft())
+            out.flush()
+            self._failures = self._dropped = 0
+        except (OSError, ValueError):  # ENOSPC/EIO, or a write on a file closed under us
+            # Keep the held lines; a partly written line may repeat once after recovery.
+            self._failures += 1
+            if self._file is not None:
+                with contextlib.suppress(OSError, ValueError):
+                    self._file.close()
+                self._file = None
+
+
+def _pump_lines(stream: BinaryIO, sink: _ResilientLineSink) -> None:
+    """Copy *stream* into *sink* until EOF. The sink never raises on a failed write, so whatever
+    happens to the destination the child's pipe keeps being read."""
+    try:
+        for raw_line in iter(stream.readline, b""):
+            sink.write_line(raw_line.decode("utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return  # the read side failed (pipe closed): nothing left to drain
+    finally:
+        sink.close()
+
+
+def _open_stdout() -> TextIO:
+    return open(1, "w", encoding="utf-8", buffering=1, closefd=False)
+
+
 def _copy_stderr_with_timestamps(stderr: BinaryIO, log_path: Path) -> None:
-    with _open_log(log_path) as log_file:
-        for raw_line in iter(stderr.readline, b""):
-            _write_timestamped_line(log_file, raw_line.decode("utf-8", errors="replace"))
+    _pump_lines(stderr, _ResilientLineSink(lambda: _open_log(log_path)))
 
 
 def _copy_stdout_with_timestamps(stdout: BinaryIO) -> None:
     # fd 1 is the caller's target (launchd appends it to gateway.log, the logging handler's
     # file), so lines keep their destination and gain the stamp `hermes logs --since` needs.
-    with open(1, "w", encoding="utf-8", buffering=1, closefd=False) as out:
-        for raw_line in iter(stdout.readline, b""):
-            _write_timestamped_line(out, raw_line.decode("utf-8", errors="replace"))
+    _pump_lines(stdout, _ResilientLineSink(_open_stdout))
 
 
 def _install_signal_forwarders(proc: subprocess.Popen[bytes]) -> dict[int, object]:
