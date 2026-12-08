@@ -484,6 +484,27 @@ def _db_flush_failed(agent, e: Exception, batch_rows: list[dict[str, Any]], adop
 
 
 
+def _db_flush_hold_for_disk_full(agent, messages: list[dict], conversation_history: Optional[list[dict]],
+                                 batch_msgs: list[dict]) -> None:
+    """After a flush that failed on a full disk (and lets the turn go on), tag the unwritten rows so they
+    are written later rather than stamped durable: the held list comes back as the next turn's
+    ``conversation_history`` (or survives an admission reload), and ``_db_flush_collect`` treats history
+    as already saved unless it carries ``_PERSIST_AFTER_ADMISSION_INTERRUPT``."""
+    from agent.disk_full_continue import should_continue_without_persistence
+    if not should_continue_without_persistence(agent):
+        return
+    if not batch_msgs:
+        # The flush failed before collecting (row creation, store open): collect now, without writing.
+        try:
+            replay = getattr(agent, "_session_row_replay_pending", None) == agent.session_id
+            _, batch_msgs = _db_flush_collect(agent, messages, conversation_history, replay)
+        except Exception:
+            logger.warning("Could not collect rows held through a full disk", exc_info=True)
+            return
+    for held in batch_msgs:
+        held[_PERSIST_AFTER_ADMISSION_INTERRUPT] = True
+
+
 class SessionPersistenceMixin:
     """Session DB flush and trajectory persistence (see module docstring)."""
 
@@ -570,6 +591,7 @@ class SessionPersistenceMixin:
         if getattr(self, "_persist_disabled", False) or not self._session_db:
             return None
         batch_rows: list[dict[str, Any]] = []
+        batch_msgs: list[dict] = []
         try:
             if not self._session_db_created:  # retry row creation if the earlier attempt failed transiently
                 self._ensure_db_session()
@@ -587,6 +609,7 @@ class SessionPersistenceMixin:
         except Exception as e:
             retry = _db_flush_failed(self, e, batch_rows, _adoption_budget, messages)
             if retry is None:
+                _db_flush_hold_for_disk_full(self, messages, conversation_history, batch_msgs)
                 return False
             # After a heal the pending replay re-sends the history prefix instead of stamping it durable.
             return self._flush_messages_to_session_db_unlocked(messages, conversation_history, _adoption_budget=0)

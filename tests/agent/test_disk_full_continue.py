@@ -199,3 +199,42 @@ def test_failed_flush_does_not_announce_recovery(no_disk):
         assert agent._flush_messages_to_session_db([]) is False
     agent._emit_warning.assert_not_called()
     assert agent._disk_full_pending is True
+
+
+# --- held rows survive into the next turn's history (real SessionDB) ---------------------
+
+def test_rows_held_through_a_full_disk_are_written_when_they_return_as_history(tmp_path, plenty_of_disk):
+    """The next turn receives the held messages as ``conversation_history``; the flush treats history
+    as already durable, so untagged held rows were silently dropped (and the recovery notice lied)."""
+    from tests.agent.test_tool_call_incremental_persistence import _attach_real_session_db, _durable_messages
+
+    agent = _make_agent()
+    db_path = tmp_path / "state.db"
+    db = _attach_real_session_db(agent, db_path, "s-held")
+    agent._emit_warning = MagicMock()
+    real_append = db.append_messages_batch
+    disk = {"full": True}
+
+    def append(*args, **kwargs):
+        if disk["full"]:
+            raise sqlite3.OperationalError("database or disk is full")
+        return real_append(*args, **kwargs)
+
+    db.append_messages_batch = append
+    turn1 = [
+        {"role": "user", "content": "inspect the repository"},
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "web_search", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c1", "content": "result"},
+        {"role": "assistant", "content": "All done."},
+    ]
+    assert agent._flush_messages_to_session_db(turn1, []) is False
+    assert agent._last_persistence_error_cause == "disk"
+
+    disk["full"] = False
+    turn2 = [*turn1, {"role": "user", "content": "next question"}]
+    assert agent._flush_messages_to_session_db(turn2, turn1) is True
+
+    durable = _durable_messages(db_path, "s-held")
+    assert [m["role"] for m in durable] == ["user", "assistant", "tool", "assistant", "user"]
+    assert [m.get("content") for m in durable][-2:] == ["All done.", "next question"]

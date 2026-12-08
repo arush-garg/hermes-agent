@@ -152,3 +152,31 @@ def test_turn_start_still_raises_for_a_non_disk_failure(disk_has_space):
             task_context={"session_id": "s1", "task_id": "t", "platform": "cli"},
             conversation_history=None,
         )
+
+
+def test_release_that_failed_on_a_full_disk_is_retried_before_the_next_turn(disk_has_space):
+    """Otherwise the next turn waits out the 300 s TTL behind its own stale row, telling the user
+    another Hermes process is using the session."""
+    db = _Db(sqlite3.OperationalError("database or disk is full"))
+    released = []
+
+    def release(session_id, holder):
+        if db.full:
+            raise db.error
+        released.append((session_id, holder))
+
+    db.release_session_turn_lease = release
+    lease, agent = _active_lease(db, expired=False)
+    lease.release()
+    assert agent._unreleased_session_turn_lease == ("s1", "h")
+
+    db.full = False
+    admission = admit_durable_turn_lease(
+        agent, session_id="s1", relay_turn_id="s1:t:next",
+        task_context={"session_id": "s1", "task_id": "t", "platform": "cli"},
+        conversation_history=None,
+    )
+    assert released[0] == ("s1", "h")
+    assert agent._unreleased_session_turn_lease is None
+    assert admission.lease is not None
+    admission.lease.release()

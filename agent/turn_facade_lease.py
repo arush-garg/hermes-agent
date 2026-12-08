@@ -119,8 +119,13 @@ class DurableTurnLease:
         agent = self.agent
         try:
             self.db.release_session_turn_lease(self.session_id, self.holder)
-        except Exception:
+        except Exception as exc:
             logger.error("Failed to release session turn lease: %s", self.session_id, exc_info=True)
+            from agent.disk_full_continue import is_disk_full_failure
+            if is_disk_full_failure(exc):
+                # Retried (holder-qualified, so harmless) before this agent's next acquisition;
+                # otherwise the next turn waits out the TTL behind its own stale row.
+                agent._unreleased_session_turn_lease = (self.session_id, self.holder)
         if getattr(agent, "_active_session_turn_lease_holder", None) == self.holder:
             agent._active_session_turn_lease_holder = None
             agent._active_session_turn_lease_ttl_seconds = None
@@ -363,6 +368,13 @@ def admit_durable_turn_lease(
             f"⏳ Still waiting for the other Hermes process on this session ({int(elapsed)}s)..."
         )
 
+    stale = getattr(agent, "_unreleased_session_turn_lease", None)
+    if stale:
+        try:
+            db.release_session_turn_lease(*stale)
+            agent._unreleased_session_turn_lease = None
+        except Exception:
+            logger.debug("Stale session turn lease release still failing", exc_info=True)
     authority_floor = time.time()  # every acquisition attempt stamps its expiry after this instant
     try:
         acquired = db.acquire_session_turn_lease(
