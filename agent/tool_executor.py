@@ -230,20 +230,24 @@ def _flush_session_db_after_tool_progress(agent, messages: list, *, stage: str) 
     # this tool result as durable. Already-written rows must never be rewritten later.
     _maybe_inject_run_budget_wrapup(agent, messages)
     _maybe_inject_iteration_budget_warning(agent, messages)
+    from agent.disk_full_continue import note_disk_full_continue, should_continue_without_persistence
     try:
         persisted = agent._flush_messages_to_session_db(messages) is not False
-        if not persisted:
-            agent._incremental_persistence_failed = True
-            # The flush recorded any classified cause; default to 'unknown' only if nothing more specific exists.
-            if getattr(agent, "_last_persistence_error_cause", None) is None:
-                agent._last_persistence_error_cause = "unknown"
-        return persisted
+        if persisted:
+            return True
+        # The flush recorded any classified cause; default to 'unknown' only if nothing more specific exists.
+        if getattr(agent, "_last_persistence_error_cause", None) is None:
+            agent._last_persistence_error_cause = "unknown"
     except Exception as exc:
-        agent._incremental_persistence_failed = True
         from hermes_state import classify_persistence_error
         agent._last_persistence_error_cause = classify_persistence_error(exc)
         logger.warning("Incremental tool-call persistence failed after %s: %s", stage, exc)
-        return False
+    if should_continue_without_persistence(agent):
+        # Full disk: keep the turn going; unmarked rows are written by the next successful flush.
+        note_disk_full_continue(agent, stage=stage)
+        return True
+    agent._incremental_persistence_failed = True
+    return False
 
 
 def _image_generate_parallel_limit() -> int:

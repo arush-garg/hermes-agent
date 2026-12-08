@@ -147,6 +147,13 @@ def run_tool_round(
         # state; break rather than retry. No recorded cause means genuinely unknown.
         if getattr(agent, "_last_persistence_error_cause", None) is None:
             agent._last_persistence_error_cause = "unknown"
+        from agent.disk_full_continue import note_disk_full_continue, should_continue_without_persistence
+        if should_continue_without_persistence(agent):
+            # Full disk: the work matters more than the log. The rows stay unmarked, so the
+            # next successful flush writes them.
+            note_disk_full_continue(agent, stage="tool call")
+            _tool_turn_persisted = None
+    if _tool_turn_persisted is False:
         _turn_exit_reason = "session_persistence_failed"
         final_response = ""
         failed = True
