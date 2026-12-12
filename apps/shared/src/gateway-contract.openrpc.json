@@ -11756,6 +11756,11 @@
             "default": false,
             "title": "Clarify Batch",
             "type": "boolean"
+          },
+          "keep_current_model": {
+            "default": false,
+            "title": "Keep Current Model",
+            "type": "boolean"
           }
         },
         "required": [

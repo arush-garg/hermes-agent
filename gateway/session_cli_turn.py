@@ -7,12 +7,15 @@ session authority those are facts about ONE admitted turn, committed with the ad
 ``cli_turn_v1`` so a retry or a queued drain runs exactly what was admitted, and bound for that
 admission's execution only, never for a later turn.
 """
+import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
 
 from hermes_state_runtime import RuntimeStoreError
 
-_SUBMIT_FIELDS = ('turn_author', 'api_text', 'model_override', 'clarify_batch')
+logger = logging.getLogger(__name__)
+
+_SUBMIT_FIELDS = ('turn_author', 'api_text', 'model_override', 'clarify_batch', 'keep_current_model')
 _API_TEXT_LIMIT = 1_000_000
 _cli_turn: ContextVar[tuple | None] = ContextVar('cli_turn', default=None)
 
@@ -59,7 +62,16 @@ def admit_cli_turn(params):
         # request (main's batch panel: classic CLI, Ink TUI). Viewers that never set it (an ACP
         # editor, a raw WebSocket client) answer per-question cards.
         committed['clarify_batch'] = True
+    committed.update(_admit_keep(params.get('keep_current_model')))
     return {'cli_turn_v1': committed} if committed else {}
+
+
+def _admit_keep(keep):
+    """``/keep <prompt>``: this admission runs on the model the session last ran (a fallback the
+    primary would otherwise replace at turn start), not the restored primary."""
+    if keep is not None and type(keep) is not bool:
+        raise RuntimeStoreError('invalid_params')
+    return {'keep_current_model': True} if keep else {}
 
 
 @contextmanager
@@ -208,11 +220,95 @@ def one_turn_reasoning(turn, reasoning_config):
     return parse_reasoning_effort(override['reasoning']) or reasoning_config
 
 
-def run_classic_cli_turn(turn, run):
+def keep_turn_route(turn, policy, model, runtime_kwargs):
+    """``/keep``: the route the session last ran, for this admission, when it is not the route this
+    turn resolved. Without it an agent that fell back and was then evicted (idle TTL, restart) is
+    rebuilt on the primary. A cached agent still on that route needs no swap: the turn runner pins it
+    with ``_keep_on_fallback_this_turn`` and its prompt cache survives. An explicit
+    ``model_override`` wins."""
+    committed = cli_turn(turn._ctx.inbound_message_id)
+    if not committed.get('keep_current_model') or committed.get('model_override'):
+        return model, runtime_kwargs
+    last = _last_session_route(turn)
+    if last is None or last == (model, runtime_kwargs.get('provider') or None) or _cached_agent_on(turn, last):
+        return model, runtime_kwargs
+    from gateway.session_authorities import active_authority
+    config = policy.config(active_authority(turn._runner)) if policy else turn._ctx.user_config
+    last_model, last_provider = last
+    logger.info("keep_current_model: running session %s on its last route %s via %s instead of %s",
+                turn._ctx.session_key or '', last_model, last_provider, model)
+    return one_turn_runtime({'model': last_model, **({'provider': last_provider} if last_provider else {})},
+                            model, runtime_kwargs, config)
+
+
+def _last_session_route(turn):
+    """``(model, provider)`` the session's last turn ran on, as ``_sync_session_model_from_agent``
+    recorded it on the session row; None when unknown."""
+    import json
+    db = getattr(getattr(turn._runner, '_session_db', None), '_db', None)
+    session_id = getattr(turn._ctx, 'session_id', None)
+    if db is None or not session_id:
+        return None
+    row = db.get_session(session_id) or {}
+    try:
+        config = json.loads(row.get('model_config') or '{}')
+    except (TypeError, ValueError):
+        config = {}
+    runtime = (config.get('gateway_runtime') if isinstance(config, dict) else None) or {}
+    model = row.get('model')
+    if not isinstance(model, str) or not model.strip():
+        return None
+    provider = runtime.get('provider') if isinstance(runtime, dict) else None
+    return model.strip(), (provider if isinstance(provider, str) and provider else None)
+
+
+def _cached_agent_on(turn, route):
+    """Whether this session's cached agent fell back onto ``route`` and is still there. Its cache
+    signature is then the primary's, so it is reused for this turn and only needs the pin; an agent
+    built directly on ``route`` (an earlier ``/keep`` turn) is matched by the swapped route instead."""
+    runner, key = turn._runner, turn._ctx.session_key
+    cache, lock = getattr(runner, '_agent_cache', None), getattr(runner, '_agent_cache_lock', None)
+    if cache is None or not key:
+        return False
+    if lock is not None:
+        with lock:
+            entry = cache.get(key)
+    else:
+        entry = cache.get(key)
+    agent = entry[0] if isinstance(entry, tuple) and entry else None
+    if agent is None or getattr(agent, '_fallback_activated', False) is not True:
+        return False
+    from hermes_cli.runtime_provider_custom import session_provider_identity
+    provider = session_provider_identity(getattr(agent, 'provider', None), getattr(agent, 'requested_provider', None),
+                                         getattr(agent, 'base_url', None), getattr(agent, 'model', None))
+    return (getattr(agent, 'model', None), provider or None) == route
+
+
+@contextmanager
+def keep_pin(turn, agent):
+    """A ``/keep`` admission pins ``agent`` to its current runtime for this run: the turn start's
+    ``restore_primary_runtime`` consumes the pin instead of restoring the primary. Cleared after the
+    run too, so a run that failed before that point never carries it into a later turn."""
+    pinned = agent if agent is not None and cli_turn(turn._ctx.inbound_message_id).get('keep_current_model') else None
+    if pinned is not None:
+        pinned._keep_on_fallback_this_turn = True
+    try:
+        yield
+    finally:
+        if pinned is not None:
+            pinned._keep_on_fallback_this_turn = False
+
+
+def run_classic_cli_turn(turn, run, agent=None):
     """``run()`` (the turn's run_conversation) for any turn; on a classic CLI turn the receipt-only
     fields are taken from its raw result and kept on ``turn`` for the committed receipt."""
-    if not classic_cli_turn(turn):
-        return run()
+    with keep_pin(turn, agent):
+        if not classic_cli_turn(turn):
+            return run()
+        return _run_classic_cli_turn(turn, run)
+
+
+def _run_classic_cli_turn(turn, run):
     from gateway.session_finite import finite_turn_required
     aux_before = cli_db = None
     if finite_turn_required() is True:

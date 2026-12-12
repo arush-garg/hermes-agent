@@ -150,6 +150,9 @@ class GatewayAgent:
         self._persist_user_message_timestamp = None
         self._pending_cli_user_message = None
         self._voice_turn_pending = False
+        # `/keep <prompt>`: the next admission asks the owner for the session's current model
+        # (``keep_current_model``); main's in-process agent reads the same attribute.
+        self._keep_on_fallback_this_turn = False
         self._auto_load_skills_result = None
         self._auto_load_skills_resolved = False
         self._session_db_created = True
@@ -697,6 +700,10 @@ class GatewayAgent:
         if self.clarify_callback is not None:
             # Main's batch panel answers the clarify tool's whole question set (one ``clarify`` request).
             params["clarify_batch"] = True
+        if self._keep_on_fallback_this_turn is True:
+            # Consumed by this admission; a refusal that admitted nothing puts it back.
+            self._keep_on_fallback_this_turn = False
+            params["keep_current_model"] = True
         info = self._state().info or {}
         pending = self._take_turn_route()
         if pending:
@@ -768,6 +775,7 @@ class GatewayAgent:
         else:
             self._drain_stale()
             self._taken_turn_route = None
+            params = {}
             try:
                 # Inside the try: staging an image is a gateway call, and its failure is a failed turn.
                 # Building the params consumes a ``/model --once`` pick (``_take_turn_route``).
@@ -788,7 +796,8 @@ class GatewayAgent:
                 if busy:
                     # Nothing was admitted: the resend carries the pick (the CLI keeps its restore).
                     self._give_back_turn_route()
-                return self._failed(history, user_message, str(exc),
+                    self._keep_on_fallback_this_turn = bool(params.get("keep_current_model"))
+                return self._failed(history, user_message, _keep_refusal(exc, params) or str(exc),
                                     failure_reason="session_busy" if busy else None, retryable=busy)
             except GatewayClientError as exc:
                 if str(exc) == NOT_SENT:
@@ -1420,6 +1429,15 @@ class GatewayAgent:
             if receipt_usage.get(key) or stored.get(key):
                 usage[key] = receipt_usage.get(key) or stored.get(key)
         self.apply_session_usage(usage)
+
+
+def _keep_refusal(exc, params):
+    """The sentence for an owner that refused a ``/keep`` admission as ``invalid_params``: a gateway
+    started before ``keep_current_model`` existed (nothing was admitted, so nothing ran on the primary)."""
+    if not params.get("keep_current_model") or str(exc) != "invalid_params":
+        return None
+    return ("Your message was not sent: the running gateway predates /keep over the shared gateway. "
+            "Restart the gateway (`hermes gateway restart`) to load it, then send it again.")
 
 
 def _effort_word(config):

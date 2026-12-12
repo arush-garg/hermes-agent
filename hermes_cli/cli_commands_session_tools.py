@@ -322,8 +322,9 @@ class CLICommandsSessionToolsMixin:
             _cp("  Usage: /keep <prompt>",
                 "  Sends a prompt using the current model without restoring the primary.")
             return
-        if self.agent is not None:
-            self.agent._keep_on_fallback_this_turn = True
+        # On the CLI, not the agent: the turn may build or replace the agent (first turn, route change)
+        # before it runs. ``chat`` hands it to the agent that runs the turn.
+        self._keep_next_turn = True
         self._pending_input.put(remaining)
 
     def _handle_id_command(self) -> None:

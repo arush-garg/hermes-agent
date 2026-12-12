@@ -499,6 +499,7 @@ class CLIInitMixin:
         self._command_palette_state = self._secret_state = None
         self._pending_resume_sessions = None  # armed by a bare `/resume`; the next bare number selects
         self._pending_agent_seed = None  # one-shot seed from a slash handler
+        self._keep_next_turn = False  # `/keep <prompt>`: the next chat turn keeps the current model
         self._secret_deadline = 0
         self._tool_start_time: float = 0.0
         self._pending_tool_info: dict = {}  # function_name -> [(preview, args)] for stacked scrollback

@@ -87,6 +87,9 @@ class CLIChatTurnMixin:
         agent = self.agent
         if agent is None:
             return None
+        if getattr(self, "_keep_next_turn", False) is True:  # `/keep <prompt>`: this turn only
+            self._keep_next_turn = False
+            agent._keep_on_fallback_this_turn = True
         self._sync_fallback_chain_with_config(agent)  # chain added after this chat opened reaches this turn
         message = self._chat_route_images(message, images)
 

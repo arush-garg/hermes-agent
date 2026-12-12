@@ -265,6 +265,9 @@ class CanonicalSubmitParams(CanonicalSessionParams):
     # The submitter answers the clarify tool's whole batch in one ``clarify`` server request (main's
     # batch panel); without it the turn's viewers get one ``clarify.request`` card per question.
     clarify_batch: bool = False
+    # ``/keep <prompt>``: this admission runs on the model the session last ran (a fallback), not the
+    # primary a new turn would restore.
+    keep_current_model: bool = False
 
 
 class CanonicalVoiceStopped(Result):
