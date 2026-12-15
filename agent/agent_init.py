@@ -1248,12 +1248,13 @@ def _init_memory(agent, _agent_cfg, skip_memory, platform, memory_manager=None):
 
 
 def _apply_agent_section(agent, _agent_cfg):
-    # Skills config: nudge interval for skill creation reminders
+    from agent.turn_degenerate_recovery import resolve_attempt_limit
     agent._skill_nudge_interval = 10
     with suppress(Exception):
         agent._skill_nudge_interval = int(_agent_cfg.get("skills", {}).get("creation_nudge_interval", 10))
 
     _agent_section = _cfg_dict(_agent_cfg, "agent")
+    agent._degenerate_recovery_limit = resolve_attempt_limit(_agent_section.get("degenerate_recovery"))
     agent.budget_warning_ratio = normalize_budget_warning_ratio(
         _agent_section.get("budget_warning_ratio")
     )
@@ -1315,9 +1316,7 @@ def _apply_agent_section(agent, _agent_cfg):
         agent._auto_recovery_cycles = max(int(_agent_section.get("auto_recovery_cycles", 5)), 0)
     except (TypeError, ValueError):
         agent._auto_recovery_cycles = 5
-    # Wi-Fi / local-connectivity pause (agent.connectivity_pause in config.yaml): validated
-    # settings dict the turn loop reads via agent/turn_api_error.py. Malformed values fall
-    # back to DEFAULT_CONFIG so one bad knob can't break the turn loop.
+    # Validated connectivity-pause settings for the turn API error handler.
     agent._connectivity_pause = resolve_connectivity_pause_settings(
         _cfg_dict(_agent_section, "connectivity_pause"))
 

@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+RECOVERY_HEARTBEAT_PREFIX = "[Hermes recovery heartbeat]"
+
 _SYNTHETIC_USER_PREFIXES = (
+    RECOVERY_HEARTBEAT_PREFIX,
     "[System: Your previous response was truncated", "[System: The previous response was cut off",
     "[System: Your previous tool call", "[Your active task list was preserved across context compression]",
     "[IMPORTANT: Background process ",

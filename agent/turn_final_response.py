@@ -15,6 +15,7 @@ from agent.message_metadata import append_message
 from agent.reasoning_promotion import answer_in_reasoning_capability
 from agent.repetition_guard import STOP_PATH_MIN_CHARS, is_runaway_repetition
 from agent.stream_delivery import publish_held_final_row
+from agent.turn_degenerate_recovery import recover_degenerate_loop
 from agent.turn_failure_copy import stamp_failure
 from agent.turn_empty_response import (
     housekeeping_reply_line, recover_empty_response, take_housekeeping_reply_line,
@@ -43,6 +44,9 @@ class FinalResponseVerdict:
     (``result`` is the turn's result dict). The other fields are the loop locals rebound."""
 
     action: str
+    messages: Any
+    conversation_history: Any
+    current_turn_user_idx: Any
     active_system_prompt: Any
     final_response: Any
     _turn_exit_reason: Any
@@ -103,6 +107,61 @@ def _absorb_continuation_fragments(final_response: Any, parts: Any, messages: An
     return _join_truncated_parts([*parts, (final_response, False)]), True
 
 
+def _classify_continuation(agent, final_response, messages, user_message, promoted, codex_ack_continuations):
+    """Choose the existing short-reply nudge without treating a fragment as a final answer."""
+    from agent.agent_runtime_helpers import (
+        intent_ack_continuation_mode, looks_like_degenerate_final, promoted_reasoning_announces_action,
+        tool_results_this_turn, trailing_continue_intent,
+    )
+
+    _ack_mode = intent_ack_continuation_mode(agent)
+    # Said-continue-but-stopped guard: no tool calls but the short reply TAILS with an
+    # announced next action. Reuses the SAME bounded continuation counter (max 2 per turn).
+    # Promoted reasoning gets the broader first-person-plan tail detector: with tools offered
+    # and zero tool calls, chain-of-thought ending on "Let me batch the terminal calls..." is a
+    # stalled model, and returning it as the answer aborts the tool loop while reporting
+    # "complete" (#111761). Same cap, so a model that never acts still ends after 2 nudges.
+    _stall_text = agent._strip_think_blocks(final_response or "")
+    _stall_continue_intent = (
+        bool(getattr(agent, "_stall_guards", True))
+        and agent.valid_tool_names
+        and codex_ack_continuations < 2
+        and (
+            trailing_continue_intent(_stall_text)
+            or (bool(promoted) and promoted_reasoning_announces_action(_stall_text))
+        )
+    )
+    # Degenerate-final guard (#103483): the turn did real tool work and then stopped on a
+    # fragment. Same scope knob and the SAME bounded counter as the ack continuation; the nudge
+    # row itself closes the tool-work window, so a second fragment ends the turn as the answer.
+    _tool_rows = tool_results_this_turn(messages)
+    _degenerate_final = (
+        bool(getattr(agent, "_stall_guards", True))
+        and _ack_mode != "off"
+        and codex_ack_continuations < 2
+        and _tool_rows > 0
+        and looks_like_degenerate_final(_stall_text, user_message=user_message)
+    )
+    # Precedence: an announced next action outranks the fragment shape; the codex ack is last.
+    if _stall_continue_intent:
+        _continuation_kind = "stall"
+    elif _degenerate_final:
+        _continuation_kind = "degenerate"
+    elif (
+        _ack_mode != "off"
+        and agent.valid_tool_names
+        and codex_ack_continuations < 2
+        and agent._looks_like_codex_intermediate_ack(
+            user_message=user_message, assistant_content=final_response, messages=messages,
+            require_workspace=(_ack_mode == "codex_only"),
+        )
+    ):
+        _continuation_kind = "ack"
+    else:
+        _continuation_kind = None
+    return _continuation_kind, _stall_text, _tool_rows
+
+
 def finish_text_response(
     agent: Any, *, assistant_message: Any, response: Any, finish_reason: Any, messages: Any,
     api_messages: Any, conversation_history: Any, api_call_count: Any, user_message: Any,
@@ -110,7 +169,7 @@ def finish_text_response(
     _preflight_compression_blocked: Any, codex_ack_continuations: Any,
     truncated_response_parts: Any, length_continue_retries: Any,
     _pending_verification_response: Any, _pending_verification_response_previewed: Any,
-    effective_task_id: Any,
+    effective_task_id: Any, system_message: Any, current_turn_user_idx: Any,
 ) -> FinalResponseVerdict:
     """Finish (or defer) a text-only assistant response in the original guard order. Every
     continuation path sets ``final_response = None`` so an acknowledgment never suppresses
@@ -131,7 +190,8 @@ def finish_text_response(
             _pending_verification_response=_pending_verification_response,
             _pending_verification_response_previewed=_pending_verification_response_previewed,
             api_call_count=api_call_count,
-            result=result,
+            messages=messages, conversation_history=conversation_history,
+            current_turn_user_idx=current_turn_user_idx, result=result,
         )
 
     # Reasoning-only clean stop on a trusted route (elsewhere reasoning is private and takes the
@@ -203,66 +263,9 @@ def finish_text_response(
             agent, final_response, _verdict, truncated_parts=truncated_response_parts, promoted=_promoted):
         return marker_verdict
 
-    # Defensive: repair malformed role-alternation before API call. Catches cases where the history got
-    # wedged into a ``tool → user`` or ``user → user`` tail (e.g. after empty- response scaffolding was
-    # stripped and a new user message landed after an orphan tool result). Most providers return empty
-    # content on malformed sequences, which would otherwise retrigger the empty-retry loop indefinitely.
-    # repair_message_sequence_with_cursor also recomputes the SessionDB flush cursor (_last_flushed_db_idx)
-    # when repair compacts the list, so the turn-end flush doesn't skip the assistant/tool chain (#44837).
-    # One-time repeated-heal escalation notice (#96870): if the sanitizer above just crossed the per-session
-    # heal threshold, deliver the queued notice through the status/warning callback — the normal out-of-band
-    # delivery channel (gateway status message / CLI print). NEVER appended to messages/api_messages:
-    # conversation context and the cached prompt prefix stay byte-identical.
-    from agent.agent_runtime_helpers import (
-        intent_ack_continuation_mode, looks_like_degenerate_final, promoted_reasoning_announces_action,
-        tool_results_this_turn, trailing_continue_intent,
+    _continuation_kind, _stall_text, _tool_rows = _classify_continuation(
+        agent, final_response, messages, user_message, _promoted, codex_ack_continuations,
     )
-
-    _ack_mode = intent_ack_continuation_mode(agent)
-    # Said-continue-but-stopped guard: no tool calls but the short reply TAILS with an
-    # announced next action. Reuses the SAME bounded continuation counter (max 2 per turn).
-    # Promoted reasoning gets the broader first-person-plan tail detector: with tools offered
-    # and zero tool calls, chain-of-thought ending on "Let me batch the terminal calls..." is a
-    # stalled model, and returning it as the answer aborts the tool loop while reporting
-    # "complete" (#111761). Same cap, so a model that never acts still ends after 2 nudges.
-    _stall_text = agent._strip_think_blocks(final_response or "")
-    _stall_continue_intent = (
-        bool(getattr(agent, "_stall_guards", True))
-        and agent.valid_tool_names
-        and codex_ack_continuations < 2
-        and (
-            trailing_continue_intent(_stall_text)
-            or (bool(_promoted) and promoted_reasoning_announces_action(_stall_text))
-        )
-    )
-    # Degenerate-final guard (#103483): the turn did real tool work and then stopped on a
-    # fragment. Same scope knob and the SAME bounded counter as the ack continuation; the nudge
-    # row itself closes the tool-work window, so a second fragment ends the turn as the answer.
-    _tool_rows = tool_results_this_turn(messages)
-    _degenerate_final = (
-        bool(getattr(agent, "_stall_guards", True))
-        and _ack_mode != "off"
-        and codex_ack_continuations < 2
-        and _tool_rows > 0
-        and looks_like_degenerate_final(_stall_text, user_message=user_message)
-    )
-    # Precedence: an announced next action outranks the fragment shape; the codex ack is last.
-    if _stall_continue_intent:
-        _continuation_kind = "stall"
-    elif _degenerate_final:
-        _continuation_kind = "degenerate"
-    elif (
-        _ack_mode != "off"
-        and agent.valid_tool_names
-        and codex_ack_continuations < 2
-        and agent._looks_like_codex_intermediate_ack(
-            user_message=user_message, assistant_content=final_response, messages=messages,
-            require_workspace=(_ack_mode == "codex_only"),
-        )
-    ):
-        _continuation_kind = "ack"
-    else:
-        _continuation_kind = None
     if _continuation_kind:
         if _continuation_kind == "stall":
             logger.info(
@@ -315,6 +318,16 @@ def finish_text_response(
         and len(final_response) >= STOP_PATH_MIN_CHARS
         and is_runaway_repetition(final_response)
     ):
+        recovery = recover_degenerate_loop(
+            agent, code="repetitive_final", reason="The previous reply fell into a repetition loop.",
+            messages=messages, system_message=system_message, active_system_prompt=active_system_prompt,
+            conversation_history=conversation_history, task_id=effective_task_id,
+            user_message=user_message, current_turn_user_idx=current_turn_user_idx,
+        )
+        if recovery is not None:
+            messages, active_system_prompt, conversation_history, current_turn_user_idx = recovery
+            final_response = None
+            return _verdict("continue")
         line, user_response, error = _REPETITION_STOPPED
         agent._vprint(f"{agent.log_prefix}{line}", force=True, diagnostic=True)
         agent._cleanup_task_resources(effective_task_id)

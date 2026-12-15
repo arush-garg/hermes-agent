@@ -14,6 +14,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from agent.message_metadata import append_message
 from agent.message_sanitization import coalesce_tool_call_id, normalize_provider_tool_call_ids
+from agent.turn_degenerate_recovery import RECOVERABLE_GUARDRAIL_CODES, recover_degenerate_loop
 from agent.turn_preflight import compress_after_tool_results
 from agent.turn_tool_validation import validate_tool_calls
 
@@ -184,6 +185,14 @@ def run_tool_round(
 
     if agent._tool_guardrail_halt_decision is not None:
         decision = agent._tool_guardrail_halt_decision
+        recovery = _recover_tool_halt(
+            agent, decision, messages, system_message, active_system_prompt, conversation_history,
+            effective_task_id, user_message, current_turn_user_idx,
+        )
+        if recovery is not None:
+            messages, active_system_prompt, conversation_history, current_turn_user_idx = recovery
+            truncated_tool_call_retries = 0
+            return _verdict("continue")
         _turn_exit_reason = "guardrail_halt"
         final_response = agent._toolguard_controlled_halt_response(decision)
         agent._emit_diagnostic_status(f"⚠️ Tool guardrail halted {decision.tool_name}: {decision.code}")
@@ -237,6 +246,24 @@ def run_tool_round(
     # the gateway kills the session before the next activity touch fires (#69559, #69131).
     agent._touch_activity(f"tool results posted, continuing iteration #{api_call_count}")
     return _verdict("continue")
+
+
+def _recover_tool_halt(
+    agent, decision, messages, system_message, active_system_prompt, conversation_history,
+    effective_task_id, user_message, current_turn_user_idx,
+):
+    if decision.code not in RECOVERABLE_GUARDRAIL_CODES:
+        return None
+    recovery = recover_degenerate_loop(
+        agent, code=decision.code, reason=decision.message, messages=messages,
+        system_message=system_message, active_system_prompt=active_system_prompt,
+        conversation_history=conversation_history, task_id=effective_task_id,
+        user_message=user_message, current_turn_user_idx=current_turn_user_idx,
+    )
+    if recovery is not None:
+        agent._tool_guardrail_halt_decision = None
+        agent._tool_guardrails.reset_after_loop_recovery()
+    return recovery
 
 
 def stage_tool_call_message(

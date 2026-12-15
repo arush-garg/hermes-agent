@@ -1,8 +1,8 @@
 """Regression tests for repetition-dominated response handling.
 
-A response dominated by verbatim repeated text must be discarded whether it
-ends normally or at the output cap. The turn aborts with a clear user-facing
-error instead of persisting and delivering the pathological fragment.
+With loop recovery disabled, a response dominated by verbatim repeated text
+must be discarded whether it ends normally or at the output cap. The turn
+reports the original error without persisting the pathological fragment.
 """
 
 from __future__ import annotations
@@ -39,6 +39,7 @@ def loop_agent():
         a._cached_system_prompt = "You are helpful."
         a._use_prompt_caching = False
         a.compression_enabled = False
+        a._degenerate_recovery_limit = 0
         a.save_trajectories = False
         return a
 

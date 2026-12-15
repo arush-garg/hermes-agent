@@ -32,6 +32,8 @@ class ResponseCheckVerdict:
     thinking_spinner: Any
     messages: Any
     active_system_prompt: Any
+    conversation_history: Any
+    current_turn_user_idx: Any
     finish_reason: Any
     retry_count: Any
     compression_attempts: Any
@@ -97,6 +99,7 @@ def check_api_response(
     truncated_tool_call_retries: Any, current_turn_user_idx: Any, api_call_count: Any,
     api_request_id: Any, api_start_time: Any, effective_task_id: Any, turn_id: Any,
     _preflight_compression_blocked: Any, _last_preflight_pressure: Any,
+    system_message: Any, user_message: Any,
 ) -> ResponseCheckVerdict:
     """Verify ``response`` in the original order. The retry buffer is NOT cleared on success
     (bytes back != usable content); ``_preflight_compression_blocked``/``_last_preflight_pressure``
@@ -107,6 +110,7 @@ def check_api_response(
         return ResponseCheckVerdict(
             action=action, thinking_spinner=thinking_spinner, messages=messages,
             active_system_prompt=active_system_prompt, finish_reason=finish_reason,
+            conversation_history=conversation_history, current_turn_user_idx=current_turn_user_idx,
             retry_count=retry_count, compression_attempts=compression_attempts,
             length_continue_retries=length_continue_retries,
             truncated_response_parts=truncated_response_parts,
@@ -179,8 +183,11 @@ def check_api_response(
             length_continue_retries=length_continue_retries,
             truncated_response_parts=truncated_response_parts,
             truncated_tool_call_retries=truncated_tool_call_retries, retry_count=retry_count,
-            compression_attempts=compression_attempts,
+            compression_attempts=compression_attempts, system_message=system_message,
+            active_system_prompt=active_system_prompt, user_message=user_message,
         )
+        if _tv.degenerate_recovery is not None:
+            _, active_system_prompt, conversation_history, current_turn_user_idx = _tv.degenerate_recovery
         messages = _tv.messages
         length_continue_retries = _tv.length_continue_retries
         truncated_response_parts = _tv.truncated_response_parts

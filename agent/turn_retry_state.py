@@ -64,6 +64,8 @@ class TurnRetryState:
     # Restart signals (read by the outer loop after the attempt)
     restart_with_compressed_messages: bool = False
     restart_with_length_continuation: bool = False
+    # Recovery consumed a provider call: rebuild the request without refunding the iteration.
+    restart_after_degenerate_recovery: bool = False
     # A fallback activation (incl. content-filter stream stalls) rolled partial content
     # off ``messages``; re-issue the call against the new provider.
     restart_with_rebuilt_messages: bool = False

@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import re
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from agent.error_classifier import FailoverReason
@@ -20,6 +20,7 @@ from agent.message_metadata import append_message
 from agent.message_sanitization import close_interrupted_tool_sequence
 from agent.repetition_guard import is_repetition_dominated
 from agent.turn_api_call import stop_thinking_spinner
+from agent.turn_degenerate_recovery import DegenerateRecovery, recover_degenerate_loop
 from agent.turn_failure_copy import content_policy_copy, provider_label_for, site_copy, stamp_failure
 from agent.turn_retry_state import TurnRetryState
 from agent.usage_pricing import normalize_usage
@@ -206,6 +207,7 @@ class TruncationVerdict:
     truncated_tool_call_retries: int
     retry_count: int
     compression_attempts: int
+    degenerate_recovery: DegenerateRecovery | None = field(default=None, kw_only=True)
 
 
 @dataclass(kw_only=True)
@@ -452,12 +454,33 @@ def _retry_truncated_tool_call(st: _Trunc, api_kwargs: Any) -> TruncationVerdict
     )
 
 
+def _finish_repetition_stop(st, _retry, stop_copy, system_message, active_system_prompt, user_message):
+    recovery = recover_degenerate_loop(
+        st.agent, code="repetitive_truncation", reason="The previous reply fell into a repetition loop.",
+        messages=st.messages, system_message=system_message, active_system_prompt=active_system_prompt,
+        conversation_history=st.conversation_history, task_id=st.effective_task_id,
+        user_message=user_message, current_turn_user_idx=st.current_turn_user_idx,
+    )
+    if recovery is None:
+        line, user_response, error = stop_copy
+        st.agent._vprint(f"{st.agent.log_prefix}{line}", force=True, diagnostic=True)
+        return st.end_turn(user_response, error)
+    st.degenerate_recovery = recovery
+    st.messages = recovery.messages
+    st.length_continue_retries = 0
+    st.truncated_response_parts = []
+    st.agent._ephemeral_reasoning_off = False
+    _retry.restart_after_degenerate_recovery = True
+    return st.done("break")
+
+
 def recover_from_truncation(
     agent: Any, response: Any, finish_reason: str, _retry: TurnRetryState, *,
     messages: list[dict[str, Any]], conversation_history: Any, api_kwargs: Any, api_call_count: int,
     effective_task_id: Any, current_turn_user_idx: Any, length_continue_retries: int,
     truncated_response_parts: list[tuple[str, bool]], truncated_tool_call_retries: int, retry_count: int,
-    compression_attempts: int,
+    compression_attempts: int, system_message: Any = None, active_system_prompt: Any = None,
+    user_message: Any = None,
 ) -> TruncationVerdict:
     """Recover from a truncated response. Order is load-bearing: thinking exhaustion and
     repetition abort BEFORE any continuation; a content-filter stall escalates to the
@@ -472,12 +495,11 @@ def recover_from_truncation(
         truncated_tool_call_retries=truncated_tool_call_retries, retry_count=retry_count,
         compression_attempts=compression_attempts,
     )
+    # Never use length continuation on a stream cut for repetition, regardless of tool calls.
     if getattr(response, "_runaway_repetition", False):
-        # The streaming call cut a live repetition loop: a continuation would only re-enter it,
-        # whatever the partial or its tool calls look like.
-        line, user_response, error = _REPETITION_STREAM_CUT
-        agent._vprint(f"{agent.log_prefix}{line}", force=True, diagnostic=True)
-        return st.end_turn(user_response, error)
+        return _finish_repetition_stop(
+            st, _retry, _REPETITION_STREAM_CUT, system_message, active_system_prompt, user_message,
+        )
     st.window_filled = _prompt_filled_window(agent, response)
     if st.is_stub and getattr(response, "_clean_eof", False):
         _banner = ("Response truncated — server ended the stream without ever sending finish_reason "
@@ -524,6 +546,10 @@ def recover_from_truncation(
     _trunc_has_tool_calls = bool(getattr(_trunc_msg, "tool_calls", None)) if _trunc_msg else False
 
     abort = _abort_reason(agent, _trunc_content, _trunc_has_tool_calls)
+    if abort is _REPETITION_DOMINATED:
+        return _finish_repetition_stop(
+            st, _retry, abort, system_message, active_system_prompt, user_message,
+        )
     if abort is not None:
         line, user_response, error = abort
         agent._vprint(f"{agent.log_prefix}{line}", force=True, diagnostic=True)

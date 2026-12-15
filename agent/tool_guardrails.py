@@ -322,6 +322,14 @@ class ToolCallGuardrailController:
         # signature -> a mutating call succeeded since its last failure
         self._progress_since_failure: dict[ToolCallSignature, bool] = {}
         self._no_progress: dict[ToolCallSignature, tuple[str, int]] = {}
+        # tool_call_id -> spillover path, so a stub referencing a persisted-output preview can't dangle.
+        self._persisted_result_paths: dict[str, str] = {}
+        self._turn_web_search_count = 0
+        self._turn_subagent_count = 0
+        self.reset_after_loop_recovery()
+
+    def reset_after_loop_recovery(self) -> None:
+        """Reset streak/cycle detection, not failure blocks, no-progress blocks or turn caps."""
         self._halt_decision: ToolGuardrailDecision | None = None
         # Identical-call streak: CONSECUTIVE identical (tool, args, result) calls; any different call or
         # result resets it, so re-reads after edits and varied polling are never flagged.
@@ -338,10 +346,6 @@ class ToolCallGuardrailController:
         # (signature, result_hash, repeatable) for every observed call this turn, so a repeating
         # multi-call cycle (A,B,A,B,...) is caught even though it resets the consecutive streak above.
         self._call_history: deque[tuple[ToolCallSignature, str, bool]] = deque(maxlen=_STALL_GUARD_CYCLE_HISTORY)
-        # tool_call_id -> spillover path, so a stub referencing a persisted-output preview can't dangle.
-        self._persisted_result_paths: dict[str, str] = {}
-        self._turn_web_search_count = 0
-        self._turn_subagent_count = 0
 
     @property
     def halt_decision(self) -> ToolGuardrailDecision | None:

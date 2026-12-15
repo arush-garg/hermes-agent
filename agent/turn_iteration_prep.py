@@ -504,6 +504,8 @@ def apply_retry_restarts(
         _turn_exit_reason = interrupted_during_api_call_reason(agent)
         return _verdict("break")
 
+    if _retry.restart_after_degenerate_recovery:
+        return _verdict("continue")
     if _retry.restart_with_compressed_messages:
         api_call_count -= 1
         agent.iteration_budget.refund()

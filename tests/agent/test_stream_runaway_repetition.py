@@ -169,6 +169,8 @@ def _run_turn(server: _FakeEndpoint, api_mode: str) -> dict:
         model="fixture-local", provider="custom", base_url=server.url, api_key="fixture", api_mode=api_mode,
         quiet_mode=True, skip_memory=True, skip_context_files=True, enabled_toolsets=[], max_iterations=3,
     )
+    # This transport test isolates the stream cut from the turn's higher-level recovery.
+    agent._degenerate_recovery_limit = 0
     outcome: dict = {}
 
     def run():

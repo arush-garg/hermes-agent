@@ -61,9 +61,9 @@ DEFAULT_CONFIG = {
         "storage": "hermes-home",
     },
     "agent": {
-        # Turn cap. null = unlimited (default; caps caused silent mid-task truncation). Positive int
-        # caps; "none"/"unlimited"/"inf"/0/-1 also mean unlimited (resolve_turn_limit).
+        # Turn cap: positive int; null (default), "none"/"unlimited"/"inf"/0/-1 mean unlimited.
         "max_turns": None,
+        "degenerate_recovery": {"enabled": True, "max_attempts": 2},
         # Optional one-time model-visible checkpoint warning before a finite turn cap is exhausted.
         # null = off; set a ratio strictly between 0 and 1 (for example, 0.75).
         "budget_warning_ratio": None,
