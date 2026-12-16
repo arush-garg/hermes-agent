@@ -1672,6 +1672,8 @@ class GatewayStartupMixin:
             self._spawn_supervised(getattr(self, method), method[1:])
         from gateway.runtime_downgrade_exit import runtime_downgrade_watcher
         self._spawn_supervised(lambda: runtime_downgrade_watcher(self), "runtime_downgrade_watcher")
+        from gateway.peer_inbox_receiver import peer_inbox_receiver_watcher
+        self._spawn_supervised(lambda: peer_inbox_receiver_watcher(self), "peer_inbox_receiver")
         # Scale-to-zero watcher ONLY when opted in, messaging is relay-only/absent, and a wakeUrl exists.
         try:
             if self._scale_to_zero_should_arm():

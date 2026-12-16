@@ -874,6 +874,21 @@ The gateway runs as a long-lived process, managed via:
 
 **Profile-scoped vs global**: `start_gateway()` uses profile-scoped PID files. Standalone (one gateway per profile), `hermes -p x gateway stop` stops only that profile's gateway. Under multiplexing there is ONE gateway process per host, owned by whichever profile launched it (`gateway/host_rendezvous.py` publishes its PID, home and served set; `gateway/host_attach.py` is the attach/rescan/refuse decision every lifecycle verb goes through): `hermes gateway stop` on the owner takes every served profile down, and `hermes -p x gateway stop` for a served secondary refuses with exit 78 (it has no gateway of its own). A second `gateway run` for a served profile attaches and exits 0 — under a service supervisor it exits 75 (EX_TEMPFAIL) instead, so the redundant unit is RETRIED rather than parked: "someone else serves me right now" is a runtime observation that ends when that process does, and 78 (which systemd, s6 and launchd all treat as permanent) would strand the profile. ATTACH requires a live `identify` answer from the owner; a rendezvous record with nothing answering behind it proves an owner exists but never that it serves you, so it yields a transient refusal (exit 75), never an attach. An owner that answers `multiplex: False` to the rescan is another profile's *standalone* gateway, not a multiplexer that excluded you: the verb starts this profile's own gateway beside it (the one-process-per-profile topology), it does not refuse — refusing there exited 78 and parked every launchd unit but the first to claim the host lock. `hermes gateway stop --all` uses global `ps aux` scanning to kill all gateway processes (used during updates). Liveness is decided by `gateway.status.live_gateway_pid_for_home` (PID + start-time fingerprint), never bare PID existence.
 
+## Cross-session peer messages
+
+`sessions_peers` posts into a file mailbox (`tools/peer_inbox.py`); a session can receive only
+while a receiver heartbeats its presence. Receivers: the TUI poller
+(`tui_gateway/session_notifications.py`), the classic in-process CLI poller
+(`hermes_cli/cli_peer_inbox.py`) and, for conversations the gateway serves, the supervised
+`gateway/peer_inbox_receiver.py` task. Each second it publishes presence for every **local**
+conversation with an attached viewer, under the conversation's session id (never its route key)
+with surface `gateway:local`, honouring `peer_messaging.enabled` / `peer_messaging.inbound`. A
+message lands as `agent.steer(body, sender=...)` when a turn runs, else as a producer wake
+(`admit_route_wake`, like `add_monitor` ticks) carrying the PEER-framed text, so it never reaches
+slash dispatch or carries user authority. Messaging-platform conversations (Telegram, Discord, ...)
+publish no presence: an idle wake there would answer a peer into a human chat. Presence is cleared
+when the conversation closes, its route moves (`/new`, `/resume`) or the gateway stops.
+
 ## Background process notifications
 
 `terminal(background=true, notify_on_complete=true)` starts a gateway watcher that detects

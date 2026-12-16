@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sqlite3
 import time
 from pathlib import Path
 from typing import Any
@@ -63,22 +64,93 @@ def _title_of(row: dict[str, Any] | None, presence: dict[str, Any] | None) -> st
     return str(row.get("title") or row.get("display_name") or (presence or {}).get("title") or "")
 
 
-def _live_peers(self_id: str) -> list[dict[str, Any]]:
+def _canonical_id(entry: dict[str, Any]) -> str:
+    """The session id a registry lease stands for. A gateway turn leases its ROUTE key
+    (``agent:main:local:dm:<chat_id>``); a local route's chat id IS the session id, so that lease is
+    an alias of the conversation, not a second peer."""
+    sid = str(entry.get("session_id") or "")
+    meta = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+    chat_id = str(meta.get("chat_id") or "")
+    if sid.startswith("agent:") and meta.get("platform") == "local" and chat_id:
+        return chat_id
+    return sid
+
+
+def _self_ids(self_id: str) -> set[str]:
+    """Every id the caller is known by: its session id, the gateway route key its turn runs under,
+    a local route's chat id, and the root of its compression lineage (what its receiver keys on)."""
+    ids = {self_id} if self_id else set()
+    try:
+        from gateway.session_context import get_session_env
+        key = get_session_env("HERMES_SESSION_KEY", "") or ""
+        if key:
+            ids.add(key)
+        if (get_session_env("HERMES_SESSION_PLATFORM", "") or "") == "local":
+            chat_id = get_session_env("HERMES_SESSION_CHAT_ID", "") or ""
+            if chat_id:
+                ids.add(chat_id)
+    except ImportError:
+        pass
+    root = _lineage_root(self_id)
+    if root:
+        ids.add(root)
+    return ids
+
+
+def _lineage_root(session_id: str) -> str:
+    db_path = _home() / "state.db"
+    if not session_id or not db_path.is_file():
+        return ""
+    from hermes_state import SessionDB
+    try:
+        db = SessionDB(db_path=db_path, read_only=True)
+    except (sqlite3.Error, OSError):
+        log.debug("sessions_peers: state.db unavailable", exc_info=True)
+        return ""
+    try:
+        lineage = db.get_compression_lineage(session_id)
+    except sqlite3.Error:
+        log.debug("sessions_peers: compression lineage unreadable for %s", session_id, exc_info=True)
+        lineage = []
+    finally:
+        db.close()
+    return lineage[0] if lineage else ""
+
+
+def _sender_id(self_id: str, self_ids: set[str]) -> str:
+    """The id replies should target: the caller's own id, unless only another of its ids (a gateway
+    conversation's lineage root) has a live receiver."""
+    if peer_inbox.read_presence(self_id) is not None:
+        return self_id
+    return next((sid for sid in sorted(self_ids) if peer_inbox.read_presence(sid) is not None), self_id)
+
+
+def _peer_table(self_id: str) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """(peers, alias -> session id). The caller is excluded under every id it is known by, and the
+    aliases of one conversation collapse into the row of its session id."""
     from hermes_cli.active_sessions import active_session_registry_snapshot
     try:
         entries = active_session_registry_snapshot()
-    except Exception as exc:
-        log.debug("sessions_peers: registry unavailable: %s", exc)
+    except Exception:  # health: allow BLE001 -- best-effort listing; logged with traceback
+        log.debug("sessions_peers: registry unavailable", exc_info=True)
         entries = []
+    self_ids = _self_ids(self_id)
+    aliases: dict[str, str] = {}
     seen: dict[str, dict[str, Any]] = {}
     for entry in entries:
-        sid = str(entry.get("session_id") or "")
-        if sid and sid != self_id and sid not in seen:
-            seen[sid] = entry
+        raw = str(entry.get("session_id") or "")
+        sid = _canonical_id(entry)
+        if not sid or raw in self_ids or sid in self_ids:
+            continue
+        if raw != sid:
+            aliases[raw] = sid
+        # The conversation's own lease (its client surface) wins over a gateway route alias.
+        if sid not in seen or (raw == sid and seen[sid].get("_alias")):
+            seen[sid] = {**entry, "_alias": raw != sid}
     # A live receiver can publish presence before it holds a registry lease (TUI sessions lease lazily on
     # the first prompt), so presence-only sessions are peers too.
     for sid in peer_inbox.live_presence_ids():
-        if sid != self_id and sid not in seen:
+        if sid not in self_ids and sid not in seen:
             seen[sid] = {"session_id": sid}
     rows = _session_rows(list(seen))
     peers = []
@@ -96,11 +168,17 @@ def _live_peers(self_id: str) -> list[dict[str, Any]]:
             "inbound": (presence or {}).get("inbound") or "unavailable",
             "last_activity": str(row.get("last_activity_description") or ""),
         })
-    return peers
+    return peers, aliases
 
 
-def _resolve(to: str, peers: list[dict[str, Any]]) -> tuple[str | None, list[dict[str, Any]]]:
+def _live_peers(self_id: str) -> list[dict[str, Any]]:
+    return _peer_table(self_id)[0]
+
+
+def _resolve(to: str, peers: list[dict[str, Any]],
+             aliases: dict[str, str] | None = None) -> tuple[str | None, list[dict[str, Any]]]:
     """(session_id, []) on a unique match, else (None, candidates)."""
+    to = (aliases or {}).get(to, to)
     for peer in peers:
         if peer["id"] == to:
             return to, []
@@ -134,8 +212,8 @@ def _send(args: dict, self_id: str) -> dict[str, Any]:
     if len(message) > MAX_MESSAGE_CHARS:
         return {"status": "refused", "message_id": None, "to": to,
                 "detail": f"message too long ({len(message)} > {MAX_MESSAGE_CHARS} chars); pass file paths instead"}
-    peers = _live_peers(self_id)
-    target, candidates = _resolve(to, peers)
+    peers, aliases = _peer_table(self_id)
+    target, candidates = _resolve(to, peers, aliases)
     if target is None:
         detail = (f"'{to}' is ambiguous; use a full session id" if candidates
                   else f"no live session matches '{to}'; call sessions_peers(action=\"list\")")
@@ -143,9 +221,13 @@ def _send(args: dict, self_id: str) -> dict[str, Any]:
         if candidates:
             out["candidates"] = [_brief(p) for p in candidates]
         return out
+    self_ids = _self_ids(self_id)
+    if target in self_ids:
+        return {"status": "refused", "message_id": None, "to": target,
+                "detail": "cannot send a peer message to this same session"}
     own_row = _session_rows([self_id]).get(self_id)
     posted = peer_inbox.post(
-        target, from_session_id=self_id, from_title=_title_of(own_row, None),
+        target, from_session_id=_sender_id(self_id, self_ids), from_title=_title_of(own_row, None),
         from_cwd=str((own_row or {}).get("cwd") or os.getcwd()), body=message)
     if posted.get("status") != "queued":
         return {"status": "refused", "message_id": None, "to": target, "detail": posted.get("reason", "refused")}
