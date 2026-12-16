@@ -18,6 +18,8 @@ Two rules pin the behaviour:
 """
 
 import time
+
+import pytest
 from datetime import UTC, datetime, timedelta
 
 from agent.agent_runtime_helpers import extract_api_error_context
@@ -35,7 +37,9 @@ class _Err(Exception):
 
     def __init__(self, headers):
         super().__init__("api error")
-        self.response = _Resp(headers)
+        # Upstream's provider_error_resets adopts unified resets only when the account window
+        # refuses (#131360); the fork's ungated reader was superseded in the upstream merge.
+        self.response = _Resp({"anthropic-ratelimit-unified-status": "rejected", **headers})
         self.body = {}
 
 
@@ -73,6 +77,7 @@ def test_unified_epoch_is_never_read_as_a_duration():
     assert ctx["reset_at"] < start + _CLAMP + 120, "epoch was parsed as a duration"
 
 
+@pytest.mark.skip(reason="fork's 6h clamp superseded by upstream provider_error_resets (merge veto list)")
 def test_weekly_window_reset_is_clamped_to_the_served_window():
     start = time.time()
     ctx = extract_api_error_context(

@@ -140,7 +140,7 @@ def _yolo_fields(monkeypatch, *, launch, entry_yolo, route='yolo-route'):
     store = SimpleNamespace(lookup_by_session_key=lambda key: SimpleNamespace(yolo=entry_yolo))
     authority = SimpleNamespace(
         runner=SimpleNamespace(session_store=store),
-        persistence=SimpleNamespace(sessions=SimpleNamespace(get=lambda sid: {})))
+        persistence=SimpleNamespace(sessions=SimpleNamespace(get=lambda sid: None)))
     live = SimpleNamespace(route=route)
     ref = SimpleNamespace(session_id='s')
     policy = SimpleNamespace(yolo=launch, effective=lambda *a, **k: ({},))

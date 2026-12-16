@@ -3,7 +3,7 @@
 from threading import Event
 
 from agent import conversation_loop
-from tools import checkpoint_manager
+from agent.checkpoints import manager as checkpoint_manager
 
 
 class _InterruptAgent:

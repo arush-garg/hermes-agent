@@ -774,6 +774,11 @@ def _resolve_toolsets(params, config, source, safe_mode, coding_posture=False, b
         effective = {t for name in enabled for t in resolve_toolset(name)}
         if not requested <= effective:
             _refuse('toolsets', f"not available on this surface: {', '.join(sorted(requested - effective))}")
+        # ``_get_platform_tools`` turns on recently shipped toolsets (``reasoning``) for any saved list; an
+        # explicit pick is the whole selection, so one it does not name must not ride along (judged after the
+        # availability check above, which a composite pick can satisfy through that toolset's tools).
+        from tools.toolsets import _RECENTLY_SHIPPED_TOOLSETS
+        enabled -= _RECENTLY_SHIPPED_TOOLSETS - set(explicit)
     if explicit is None and source in {'tui', 'gui'}:
         # Same surface toolsets as the native TUI factory, without its env inference.
         # The fold-in lands after _get_platform_tools subtracted agent.disabled_toolsets, so

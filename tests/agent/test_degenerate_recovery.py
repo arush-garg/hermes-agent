@@ -12,7 +12,7 @@ Everything but the model, the tool backend and the compaction LLM is real: ``AIA
 (read from a ``config.yaml`` in the isolated ``HERMES_HOME``, defaults merged).
 
 Seams (the only things replaced): ``agent.client.chat.completions.create`` (scripted
-model), ``model_tools.handle_function_call`` (tool backend) and ``agent._compress_context``
+model), ``tools.calls.handle_function_call`` (tool backend) and ``agent._compress_context``
 (the compaction LLM). Every request the model receives is recorded and checked for role
 legality, so a recovery that corrupts the transcript fails here and not at a provider.
 """
@@ -257,7 +257,7 @@ def run_turn(
         else patch.object(agent, "_compress_context", side_effect=fake_compress)
     )
     with (
-        patch("model_tools.handle_function_call", side_effect=fake_dispatch),
+        patch("tools.calls.handle_function_call", side_effect=fake_dispatch),
         compression_stub,
         patch.object(agent, "_persist_session"),
         patch.object(agent, "_save_trajectory"),

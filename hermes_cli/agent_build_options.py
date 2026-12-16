@@ -100,9 +100,9 @@ def restore_persisted_session_yolo(session_meta: Any, session_key: str) -> bool:
     """Re-arm the per-session YOLO bypass a resumed row persisted (``model_config.yolo_mode``); the in-memory
     set starts empty in every process. True only when this call enabled it (never under a frozen
     process-level ``--yolo``, never on a malformed row)."""
-    from hermes_state import SessionDB
+    from persistence.conversation.sessions import session_yolo_enabled
     from approval.gate import _YOLO_MODE_FROZEN, enable_session_yolo, is_session_yolo_enabled
-    if not session_key or _YOLO_MODE_FROZEN or not SessionDB.session_yolo_enabled(session_meta):
+    if not session_key or _YOLO_MODE_FROZEN or not session_yolo_enabled((session_meta or {}).get("model_config")):
         return False
     if is_session_yolo_enabled(session_key):
         return False

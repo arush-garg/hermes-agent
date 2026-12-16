@@ -1684,6 +1684,61 @@ def _load_profile_secret_scope(profile_home: Path) -> dict:
 
 
 @_contextmanager
+def _terminal_isolation_scope(profile_home: Path):
+    """Install the routed profile's ``TERMINAL_*`` isolation for this turn — fail closed.
+
+    The terminal tool resolves every setting through ``_TERMINAL_ENV_ISOLATION`` when it is
+    installed, so a turn runs with ITS profile's backend/cwd/timeouts and never with whatever a
+    sibling profile pinned into the process environment (#68559, #99986).
+
+    Admission is the point: if the profile's terminal config cannot be bridged or parsed, the turn
+    is refused with ``RuntimeError`` rather than falling back to the launch profile's policy — a
+    tenant that asked for docker must never silently execute on the host. The tokens are always
+    reset, so a failed or nested admission cannot leak isolation to the next turn.
+    """
+    from terminal_backends.config import (
+        reset_terminal_config_isolation, reset_terminal_env_isolation,
+        set_terminal_config_isolation, set_terminal_env_isolation,
+    )
+
+    if not Path(profile_home).is_dir():
+        # An archived/never-created profile has no terminal policy to bridge, and loading its config would
+        # re-scaffold it (#94590). Nothing can run for it: the turn fails at its first home-bound access.
+        yield
+        return
+    from terminal_backends.terminal_scope import get_terminal_scope
+
+    # Seed with the profile's installed scope (code defaults < its .env < its config.yaml) so a dotenv-only
+    # profile keeps its TERMINAL_*.
+    scope = get_terminal_scope()
+    env: dict[str, str] = dict(scope) if isinstance(scope, dict) else {}
+    if not env:
+        # No installed scope: bridge from config. (Not done otherwise — loading config scaffolds the
+        # profile home, and the scope is already the total, config-derived policy.)
+        try:
+            from hermes_cli.config import apply_terminal_config_to_env
+
+            apply_terminal_config_to_env(env=env)
+        except Exception as exc:
+            raise RuntimeError(f"terminal isolation admission failed: {exc}") from exc
+    env_token = set_terminal_env_isolation(dict(env))
+    config_token = None
+    try:
+        try:
+            from tools.terminal_tool import _parse_terminal_config_from_getter
+
+            parsed = _parse_terminal_config_from_getter(lambda name, default="": env.get(name, default))
+        except Exception as exc:
+            raise RuntimeError(f"terminal isolation admission failed: {exc}") from exc
+        config_token = set_terminal_config_isolation(parsed)
+        yield
+    finally:
+        if config_token is not None:
+            reset_terminal_config_isolation(config_token)
+        reset_terminal_env_isolation(env_token)
+
+
+@_contextmanager
 def _profile_runtime_scope(
     profile_home: Path, prepared_secret_scope: Optional[dict] = None, *,
     hydrate_secrets: bool = True, prepared_terminal_scope: Optional[dict] = None):
@@ -1699,7 +1754,9 @@ def _profile_runtime_scope(
     tokens = bind_state(scope_for_profile(profile_home), secrets=prepared_secret_scope,
                         hydrate_secrets=hydrate_secrets, terminal_policy=prepared_terminal_scope)
     try:
-        yield
+        # …and the per-turn TERMINAL_* isolation the terminal tool reads first (fail closed).
+        with _terminal_isolation_scope(Path(profile_home)):
+            yield
     finally:
         tokens.reset()
 

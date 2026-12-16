@@ -212,7 +212,7 @@ def test_rows_held_through_a_full_disk_are_written_when_they_return_as_history(t
     db_path = tmp_path / "state.db"
     db = _attach_real_session_db(agent, db_path, "s-held")
     agent._emit_warning = MagicMock()
-    real_append = db.append_messages_batch
+    real_append = db.messages.append_batch
     disk = {"full": True}
 
     def append(*args, **kwargs):
@@ -220,7 +220,7 @@ def test_rows_held_through_a_full_disk_are_written_when_they_return_as_history(t
             raise sqlite3.OperationalError("database or disk is full")
         return real_append(*args, **kwargs)
 
-    db.append_messages_batch = append
+    db.messages.append_batch = append
     turn1 = [
         {"role": "user", "content": "inspect the repository"},
         {"role": "assistant", "content": "", "tool_calls": [

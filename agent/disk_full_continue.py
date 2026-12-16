@@ -64,7 +64,7 @@ def cause_allows_continue(cause: str | None) -> bool:
 
 def is_disk_full_failure(exc: BaseException) -> bool:
     """True when *exc*, a failed state.db write, means the disk is full."""
-    from hermes_state import classify_persistence_error
+    from storage_errors import classify_persistence_error
 
     return cause_allows_continue(classify_persistence_error(exc))
 

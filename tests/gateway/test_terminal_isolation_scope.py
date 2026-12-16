@@ -5,7 +5,7 @@ import pytest
 
 from gateway.run import _terminal_isolation_scope
 from terminal_backends.terminal_scope import reset_terminal_scope, set_terminal_scope
-from tools.terminal_tool_config import _tenv
+from terminal_backends.config import _tenv
 
 
 def test_missing_profile_home_is_entered_without_scaffolding(tmp_path):

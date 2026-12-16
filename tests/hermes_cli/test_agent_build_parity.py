@@ -147,7 +147,7 @@ def test_service_tier_words_parse_identically(raw, expected):
 def test_resume_restores_persisted_yolo_on_both_surfaces(monkeypatch):
     import json
     from hermes_cli.agent_build_options import restore_persisted_session_yolo
-    from tools import approval
+    from approval import gate as approval
     monkeypatch.setattr(approval, "_YOLO_MODE_FROZEN", False)
     row = {"model_config": json.dumps({"yolo_mode": True})}
     approval.disable_session_yolo("parity-yolo")

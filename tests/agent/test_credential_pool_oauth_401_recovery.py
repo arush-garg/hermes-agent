@@ -309,7 +309,7 @@ def test_a_truncated_reply_ends_the_episode_before_its_continuation(endpoint, fa
     monkeypatch.setattr("agent.turn_usage.note_response_reasoning_tokens", lambda agent, response: None)
     monkeypatch.setattr("hermes_cli.observability.shared_metrics_harness.record_reply_finish", lambda *a: None)
     monkeypatch.setattr(trc, "_derive_finish_reason", lambda agent, response, messages: "length")
-    monkeypatch.setattr(trc, "recover_from_truncation", lambda *a, **k: types.SimpleNamespace(
+    monkeypatch.setattr(trc, "recover_from_truncation", lambda *a, **k: types.SimpleNamespace(degenerate_recovery=None, 
         action="continue", result=None, messages=[], length_continue_retries=1, truncated_response_parts=[],
         truncated_tool_call_retries=0, retry_count=0, compression_attempts=0))
     child = _DelegatedChild(CredentialPool("anthropic", [_row("claude-3")]), "claude-3")
@@ -321,7 +321,7 @@ def test_a_truncated_reply_ends_the_episode_before_its_continuation(endpoint, fa
         "conversation_history", "finish_reason", "retry_count", "max_retries", "compression_attempts",
         "max_compression_attempts", "length_continue_retries", "truncated_response_parts",
         "truncated_tool_call_retries", "current_turn_user_idx", "api_call_count", "api_request_id",
-        "effective_task_id", "turn_id", "_preflight_compression_blocked", "_last_preflight_pressure"))
+        "effective_task_id", "turn_id", "_preflight_compression_blocked", "_last_preflight_pressure", "system_message", "user_message"))
 
     verdict = trc.check_api_response(child, response=object(), api_start_time=time.time(), **unused)
 

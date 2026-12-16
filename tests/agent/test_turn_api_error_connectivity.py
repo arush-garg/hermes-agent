@@ -554,11 +554,13 @@ def test_provider_side_failure_after_resume_reenables_fallback(
 def test_nous_pre_call_guard_honors_resume_pin(monkeypatch):
     """The Nous rate-limit pre-call guard must not switch providers on a pinned
     resume cycle."""
+    import time
+    from agent.nous_rate_guard import NousCooldown
     monkeypatch.setattr(
         "hermes_cli.anon_auth.apply_model_switch", lambda agent, model: None)
     monkeypatch.setattr(
-        "agent.nous_rate_guard.nous_rate_limit_remaining",
-        lambda anonymous=False: 60)
+        "agent.nous_rate_guard.active_nous_cooldown",
+        lambda anonymous=False: NousCooldown(time.time() + 60))
     monkeypatch.setattr(
         "agent.nous_rate_guard.format_remaining", lambda seconds: "60s")
     monkeypatch.setattr(
