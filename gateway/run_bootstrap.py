@@ -889,7 +889,17 @@ async def _start_gateway_run_runner(runner, _signal_initiated_shutdown: list) ->
         # configured MCP server is slow or unreachable.  discover_mcp_tools() uses a blocking 120s wait
         # internally; calling it from the loop thread would freeze platform heartbeats (Discord shard,
         # Telegram polling) until it returned. See #16856.
-        await _discover_gateway_mcp_tools(runner.config)
+        discovery = asyncio.ensure_future(_discover_gateway_mcp_tools(runner.config))
+        # A stop request must not wait out a slow server (a project .mcp.json stdio server can take
+        # minutes to launch): shut the MCP loop down, which fails the pending discovery pass.
+        while not discovery.done():
+            await asyncio.wait({discovery}, timeout=0.25)
+            if getattr(runner, "_stop_task", None) is not None and not discovery.done():
+                await _shutdown_mcp_servers_nonblocking(timeout=2.0, config=runner.config)
+                await asyncio.wait({discovery}, timeout=2.0)
+                break
+        if discovery.done():
+            discovery.result()
     except Exception:
         logger.debug("MCP tool discovery failed (non-fatal)", exc_info=True)
 
