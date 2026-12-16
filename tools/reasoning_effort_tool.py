@@ -20,8 +20,8 @@ MODEL_EFFORT_LEVELS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
 SET_REASONING_EFFORT_SCHEMA: dict[str, Any] = {
     "name": "set_reasoning_effort",
     "description": (
-        "Change how much you reason for the rest of the current turn (until the user's next "
-        "message). Raise it when the work turns out harder than expected (a subtle bug, a risky "
+        "Change your reasoning effort for the rest of the current turn. It lasts until the "
+        "user's next message. Raise it when the work turns out harder than expected (a subtle bug, a risky "
         "multi-step change, a proof); lower it for long stretches of routine steps. Takes effect from "
         "your next model call. Allowed once per turn, within limits the user set; the session's own "
         "level returns when the user next writes. Each change makes the provider re-read the whole "
