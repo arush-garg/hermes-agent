@@ -95,11 +95,11 @@ def fake_tools():
 
 @pytest.fixture
 def untrusted_server(monkeypatch):
-    from tools import mcp_tool
+    from tools.mcp import models as mcp_tool
     from tools.mcp.models import _server_key
 
-    monkeypatch.setitem(mcp_tool._server_trust_levels, _server_key("untrusted"), "untrusted")
-    monkeypatch.setitem(mcp_tool._mcp_tool_server_names, UNTRUSTED, "untrusted")
+    monkeypatch.setitem(mcp_tool._store.trust_levels, _server_key("untrusted"), "untrusted")
+    monkeypatch.setitem(mcp_tool._store.tool_server_names, UNTRUSTED, "untrusted")
 
 
 @pytest.fixture
@@ -243,7 +243,9 @@ def test_kernel_helpers_budget_and_real_name_dispatch(local_config, fake_tools, 
     local_config(deferred_tools=["*"], max_deferred_tool_calls=25)
     calls, _ = fake_tools
     routed = []
-    dispatch = model_tools.handle_function_call
+    from tools import calls as tool_calls
+
+    dispatch = tool_calls.handle_function_call
     signature = inspect.signature(dispatch)
 
     @wraps(dispatch)
@@ -253,7 +255,7 @@ def test_kernel_helpers_budget_and_real_name_dispatch(local_config, fake_tools, 
             routed.append((bound.arguments.get("enabled_toolsets"), bound.arguments.get("disabled_toolsets")))
         return dispatch(*args, **kwargs)
 
-    monkeypatch.setattr(model_tools, "handle_function_call", observe)
+    monkeypatch.setattr(tool_calls, "handle_function_call", observe)
     result, (names, schema, refusals, replies) = _cell(f"""
         import json
         from hermes_tools import call_tool, list_deferred_tools, describe_tool

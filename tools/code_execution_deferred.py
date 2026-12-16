@@ -4,7 +4,7 @@
 session is granted (model-visible or deferred behind tool_search) become callable from a
 local session kernel through ``hermes_tools.call_tool``. The host RPC handler is the
 security boundary: it holds the resolved set and a separate per-cell budget, and every
-call goes through ``model_tools.handle_function_call`` with the session's toolset scope so
+call goes through ``tools.calls.handle_function_call`` with the session's toolset scope so
 hooks, middleware, MCP trust approval and deferred routing all run. Off (no patterns) adds
 nothing: no helpers, no schema bytes, no RPC surface.
 
@@ -54,17 +54,17 @@ def _is_untrusted_mcp_tool(name: str) -> bool:
     if not name.startswith(_MCP_PREFIX):
         return False
     try:
-        from tools import mcp_tool as core
+        from tools.mcp import models as core
         from tools.mcp.schema import sanitize_mcp_name_component
         from tools.mcp.models import _key_name, _server_key
     except ImportError:
         return False
-    server = core._mcp_tool_server_names.get(name)
+    server = core._store.tool_server_names.get(name)
     if server is not None:
-        return core._server_trust_levels.get(_server_key(server), core._TRUST_FULL) == core._TRUST_UNTRUSTED
+        return core._store.trust_levels.get(_server_key(server), core._TRUST_FULL) == core._TRUST_UNTRUSTED
     segment = name[len(_MCP_PREFIX):].split("__", 1)[0]
     return any(level == core._TRUST_UNTRUSTED and sanitize_mcp_name_component(_key_name(key)) == segment
-               for key, level in list(core._server_trust_levels.items()))
+               for key, level in list(core._store.trust_levels.items()))
 
 
 def is_denied(name: str) -> bool:

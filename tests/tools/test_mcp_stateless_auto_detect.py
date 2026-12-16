@@ -15,7 +15,7 @@ import pytest
 
 pytest.importorskip("mcp.server._streamable_http_modern")
 
-from tools.mcp_tool_errors import _handshake_rejected_as_modern
+from tools.mcp.errors import _handshake_rejected_as_modern
 
 
 class _Err(Exception):

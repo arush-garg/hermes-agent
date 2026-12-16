@@ -39,9 +39,8 @@ SURFACE_SPECIFIC = {
     "approve": "gateway: chat-reply approval (TUI uses the approval overlay)",
     "deny": "gateway: chat-reply denial (TUI uses the approval overlay)",
     "sethome": "gateway: set the platform home channel",
-    "commands": "gateway: paginated command list (TUI has /help + completion)",
     "restart": "gateway: restart the messaging gateway process",
-    "platform": "gateway: per-platform settings",
+    "mute": "gateway: silence a chat at the harness level until /mute again (upstream dd154c14289)",
     "discard": "gateway: drop a turn lost to a restart so the chat queue runs again",
 }
 
@@ -131,11 +130,12 @@ def test_every_command_has_a_tui_route(routes):
 
 
 def test_tui_dispatch_tables_only_name_registered_or_tui_extra_commands(routes):
-    from hermes_cli.commands import resolve_command
+    from hermes_cli.commands import RETIRED_COMMANDS, resolve_command
     from tui_gateway import server
     extra = {name.lstrip("/") for name, *_ in server._TUI_EXTRA}
     for key in routes["builtin"] | routes["pending"]:
-        assert resolve_command(key) is not None, f"gateway built-in /{key} is not registered"
+        # A retired name (upstream f2b19fd37c0) may stay routed so it still reaches the "now /new" answer.
+        assert resolve_command(key) is not None or key in RETIRED_COMMANDS, f"gateway built-in /{key} is not registered"
     live_extras = {"models", "rename", "effort"}  # friendly redirects for common non-commands
     for key in routes["live"] - live_extras:
         assert resolve_command(key) is not None or key in extra, f"live slash /{key} is not registered"

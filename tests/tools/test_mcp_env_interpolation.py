@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tools import mcp_tool_config as cfg
+from tools.mcp import transport as cfg
 
 
 def test_inline_default_is_used_when_the_variable_is_unset(monkeypatch):

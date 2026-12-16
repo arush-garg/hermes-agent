@@ -28,7 +28,7 @@ _NOW = "Routing: codex gpt-6.2-sol works; luna for quick tasks; grok capped at 7
 
 
 def _stage_stale_patches(n):
-    from tools import write_approval as wa
+    from approval import write_approval as wa
     return [wa.stage_write(wa.MEMORY, {"action": "batch", "target": "memory", "operations": [
         {"action": "patch", "old_text": "luna for quick tasks", "content": f"luna quick ({i})",
          "matched_entry": _OLD}]}, summary=f"stale {i}", origin="background_review")["id"]
@@ -37,7 +37,7 @@ def _stage_stale_patches(n):
 
 def test_approve_all_reports_stale_writes_by_id_not_as_retry_cap(hermes_home):
     from hermes_cli.write_approval_commands import handle_pending_subcommand
-    from tools import write_approval as wa
+    from approval import write_approval as wa
     from tools.memory_tool import MemoryStore
     store = MemoryStore(); store.load_from_disk()
     assert store.add("memory", _NOW)["success"]
@@ -60,7 +60,7 @@ def test_approving_a_queue_leaves_the_models_retry_cap_untouched(hermes_home):
     model's per-turn budget of failed consolidation attempts."""
     import json
     from hermes_cli.write_approval_commands import handle_pending_subcommand
-    from tools import write_approval as wa
+    from approval import write_approval as wa
     from tools.memory_tool import MemoryStore, memory_tool
     store = MemoryStore(); store.load_from_disk()
     assert store.add("memory", _NOW)["success"]
@@ -74,7 +74,7 @@ def test_approving_a_queue_leaves_the_models_retry_cap_untouched(hermes_home):
 
 def test_single_stale_approve_keeps_the_full_reason(hermes_home):
     from hermes_cli.write_approval_commands import handle_pending_subcommand
-    from tools import write_approval as wa
+    from approval import write_approval as wa
     from tools.memory_tool import MemoryStore
     store = MemoryStore(); store.load_from_disk()
     assert store.add("memory", _NOW)["success"]

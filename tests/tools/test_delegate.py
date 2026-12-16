@@ -28,6 +28,7 @@ from agent.subagents.spawn import (
     _strip_blocked_tools,
     _resolve_child_credential_pool,
 )
+from agent.subagents.progress import child_task_message
 from agent.subagents.config import _load_config, _resolve_delegation_credentials
 from persistence.conversation.sessions import NewSession
 from persistence_assembly import Persistence, open_persistence, profile_scope
@@ -144,9 +145,12 @@ class TestDelegateRequirements(unittest.TestCase):
 class TestChildSystemPrompt(unittest.TestCase):
     def test_goal_is_not_duplicated_in_system_prompt(self):
         """The goal is the child's first user turn; the system prompt must not carry a second copy."""
-        prompt = _build_child_system_prompt("Reply with the single word PONG and stop.")
-        self.assertNotIn("Reply with the single word PONG and stop.", prompt)
+        goal = "Reply with the single word PONG and stop."
+        prompt = _build_child_system_prompt()
+        self.assertNotIn(goal, prompt)
         self.assertNotIn("CONTEXT", prompt)
+        # The goal lives in the child's first user turn instead.
+        self.assertIn(goal, child_task_message(goal, None))
 
 
 class TestStripBlockedTools(unittest.TestCase):
@@ -337,6 +341,8 @@ class TestDelegateTask(unittest.TestCase):
                 "function": {"name": "terminal", "arguments": '{"cmd":"test"}'},
             }]},
             {"role": "tool", "tool_call_id": "call_1", "content": "x" * 9000},
+            # An answered round is history; a trailing unanswered round is spared as unread (#137105).
+            {"role": "assistant", "content": "done"},
         ] + [{"role": "user", "content": f"tail {i}"} for i in range(20)]
 
         with patch("run_agent.AIAgent") as MockAgent:
@@ -386,7 +392,8 @@ class TestDelegateTask(unittest.TestCase):
             )
 
         _, kwargs = mock_child.run_conversation.call_args
-        self.assertIsNone(kwargs["conversation_history"])
+        # No history kwarg at all: the child's turn starts from the task message alone.
+        self.assertIsNone(kwargs.get("conversation_history"))
 
     def test_child_gets_dedicated_session_db_not_parents_handle(self):
         """#81267: children must not share the parent's store handle.

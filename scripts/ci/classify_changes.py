@@ -435,6 +435,7 @@ _UPDATE_DEPENDENCIES = (
     "hermes_cli/backup.py",  # pre-update backup
     "hermes_cli/backup_cron_prompts.py",  # restore_cron_prompt_fields_if_degraded (update_cmd_config)
     "hermes_cli/backup_restore.py",
+    "hermes_cli/backup_integrity.py",  # the post-update guard verifies state.db with verify_sqlite_integrity
     "hermes_cli/backup_atomic.py",  # the post-update guard fsyncs the copy of the state.db it replaces
     "gateway/runtime_ownership.py",  # the guard holds the maintenance reservation across copy + restore
     original_path("sqlite_support.py"),  # the guard opens the restored state.db read-only to check its tables

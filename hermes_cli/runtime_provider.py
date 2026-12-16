@@ -581,7 +581,11 @@ def _anthropic_model_refusal(token: str, model: str) -> str:
         return (f"The Anthropic credential in use is rate-limited for every Claude model (a credential-wide "
                 f"429) until {format_local_reset(reset)}. Wait for the reset, use a different Anthropic "
                 "key or login, or switch provider with `hermes model`.")
-    return (f"Anthropic credentials are rate-limited for {model}; "
+    # Every stored login cooling for this model: name when the first one serves it again (#128510).
+    until = ""
+    if model_reset := _anthropic_model_reset(model):
+        until = f" until {format_local_reset(model_reset)}"
+    return (f"Anthropic credentials are rate-limited for {model}{until}; "
             "other Claude models remain available (see `hermes auth list`).")
 
 

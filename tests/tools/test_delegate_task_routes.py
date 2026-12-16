@@ -160,7 +160,7 @@ def test_model_only_pin_disables_parent_fallback_chain():
 
 def test_live_manifest_keeps_each_task_route(tmp_path, monkeypatch):
     import json
-    from tools import delegation_live_log
+    from agent.subagents import live_log as delegation_live_log
 
     monkeypatch.setattr(delegation_live_log, "live_transcript_root", lambda home=None: tmp_path)
     (tmp_path / "deleg_test").mkdir()

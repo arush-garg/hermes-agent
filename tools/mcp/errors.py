@@ -110,6 +110,27 @@ def _jsonrpc_matches(exc: BaseException, codes: tuple, markers: tuple, code=None
     return code in codes or any(marker in str(exc).lower() for marker in markers)
 
 
+# Stateless (2026-07-28) servers reject a legacy ``initialize`` with -32022, method-not-found, or
+# invalid-params naming the per-request ``params._meta`` envelope (a bare -32602 stays handshake-era).
+_JSONRPC_UNSUPPORTED_PROTOCOL_VERSION = -32022
+_JSONRPC_INVALID_PARAMS = -32602
+_MISSING_ENVELOPE_MARKERS = ("_meta", "request metadata")
+
+
+def _handshake_rejected_as_modern(exc: BaseException) -> bool:
+    """True when a failed ``initialize`` signals a stateless-only (2026-07-28) server."""
+    return _jsonrpc_matches(
+        exc, (_JSONRPC_UNSUPPORTED_PROTOCOL_VERSION, _models._JSONRPC_METHOD_NOT_FOUND),
+        ("unsupported protocol version", str(_JSONRPC_UNSUPPORTED_PROTOCOL_VERSION)),
+        code=getattr(exc, "code", None)) or _is_method_not_found_error(exc) or _rejected_for_missing_envelope(exc)
+
+
+def _rejected_for_missing_envelope(exc: BaseException) -> bool:
+    """True for the 2026-07-28 invalid-params rejection of a request without the ``_meta`` envelope."""
+    code = getattr(getattr(exc, "error", None), "code", None) or getattr(exc, "code", None)
+    return code == _JSONRPC_INVALID_PARAMS and any(marker in str(exc).lower() for marker in _MISSING_ENVELOPE_MARKERS)
+
+
 def _handshake_answered_with_unsupported_version(exc: BaseException) -> bool:
     """True when ``initialize`` SUCCEEDED on the wire (HTTP 200, a valid InitializeResult) but the SDK
     refused the ``protocolVersion`` the server named — its ``RuntimeError("Unsupported protocol version

@@ -57,7 +57,7 @@ def _config_servers():
 def test_login_finds_project_server(project, monkeypatch, capsys):
     calls = []
     monkeypatch.setattr("hermes_cli.mcp_config._reauth_oauth_server",
-                        lambda name, cfg, flow=None: calls.append((name, cfg)) or True)
+                        lambda name, cfg, flow=None, **_kw: calls.append((name, cfg)) or True)
     from hermes_cli.mcp_config import cmd_mcp_login
 
     cmd_mcp_login(_args(name="expo"))

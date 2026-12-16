@@ -164,11 +164,11 @@ class TestResolver:
         assert got == {"mcp__omega__store"}
 
     def test_untrusted_server_excluded_via_trust_table(self, monkeypatch):
-        from tools import mcp_tool as core
+        from tools.mcp import models as core
         from tools.mcp.models import _server_key
-        monkeypatch.setitem(core._mcp_tool_server_names, "mcp__browseros__act", "browseros")
-        monkeypatch.setitem(core._server_trust_levels, _server_key("browseros"), "untrusted")
-        monkeypatch.setitem(core._server_trust_levels, _server_key("ai-kline"), "untrusted")
+        monkeypatch.setitem(core._store.tool_server_names, "mcp__browseros__act", "browseros")
+        monkeypatch.setitem(core._store.trust_levels, _server_key("browseros"), "untrusted")
+        monkeypatch.setitem(core._store.trust_levels, _server_key("ai-kline"), "untrusted")
         got = resolve_deferred_tools({"mcp__browseros__act", "mcp__ai_kline__quote", "mcp__omega__store"},
                                      ["mcp__*"], backend_is_local=True)
         assert got == {"mcp__omega__store"}

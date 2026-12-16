@@ -10,8 +10,18 @@ import pytest
 from tui_gateway import methods_prompt, server
 
 
+_RealThread = threading.Thread
+
+
 class _InlineThread:
     """Run a prompt.submit dispatch closure synchronously in tests."""
+
+    def __new__(cls, target=None, daemon=None, args=(), kwargs=None, name=None):
+        # ``server.threading`` is the global module: the persistence layer's own worker threads (the
+        # macOS deleted-WAL holder walk) must stay real, or running one inline deadlocks on its own lock.
+        if getattr(target, "__module__", "").startswith("persistence"):
+            return _RealThread(target=target, daemon=daemon, args=args, kwargs=kwargs, name=name)
+        return super().__new__(cls)
 
     def __init__(self, target=None, daemon=None, args=(), kwargs=None, name=None):
         self._target = target

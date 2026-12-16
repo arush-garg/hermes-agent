@@ -103,12 +103,14 @@ def test_explicit_empty_gateway_platform_toolsets_keep_mcp_controls():
 
     assert _get_platform_tools({"mcp_servers": servers, "platform_toolsets": {"email": []}}, "email") == set()
     assert {"alpha", "beta"} <= _get_platform_tools({"mcp_servers": servers}, "email")
+    # The fork ships `reasoning` in _RECENTLY_SHIPPED_TOOLSETS (upstream's set is empty): it is added to a
+    # saved list on top of whatever the list names, so it is not part of what this test pins.
     assert _get_platform_tools(
         {"mcp_servers": servers, "platform_toolsets": {"email": ["terminal", "alpha"]}}, "email",
-    ) == {"terminal", "alpha"}
+    ) - _RECENTLY_SHIPPED_TOOLSETS == {"terminal", "alpha"}
     assert _get_platform_tools(
         {"mcp_servers": servers, "platform_toolsets": {"email": ["terminal"]}}, "email",
-    ) == {"terminal", "alpha", "beta"}
+    ) - _RECENTLY_SHIPPED_TOOLSETS == {"terminal", "alpha", "beta"}
 
 
 def test_scalar_platform_toolsets_fall_back_to_platform_default():

@@ -261,7 +261,7 @@ def test_state_db_guard_passes_valid_db(tmp_path, monkeypatch):
 
 def test_boot_state_db_guard_bounds_work_but_explicit_update_checks_fully(tmp_path, monkeypatch):
     import sqlite3
-    from hermes_cli import backup
+    from hermes_cli import backup_integrity as backup  # verify_sqlite_integrity moved here upstream
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     conn = sqlite3.connect(tmp_path / "state.db")
