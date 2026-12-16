@@ -86,10 +86,10 @@ def test_leading_blank_without_actionable_user_is_not_removed(compressor):
 
 
 def test_completion_survives_compaction_verbatim_after_blank_echo(compressor):
-    completion = (
-        "[ASYNC DELEGATION BATCH COMPLETE — deleg_current]\n"
-        "The newest result that must remain actionable."
-    )
+    # A human turn: an async-delegation notice, typed or (after a reload) untyped, is runtime
+    # traffic and never anchors the tail, like the background-process notices in
+    # test_context_compressor_zero_user_provenance.py.
+    completion = "Use the delegation result deleg_current: the newest request that must remain actionable."
     messages: list[dict] = [
         {"role": "system", "content": "sys"},
         {"role": "user", "content": "initial request"},

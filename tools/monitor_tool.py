@@ -42,6 +42,9 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 _DELIVER_MODES = ("local", "discord", "disposable")
+# Opens every message a monitor delivers (ticks, watcher reports, failure notices); compaction
+# uses it to tell an automated tick from a human steer on the same channel.
+MONITOR_MESSAGE_OPENER = "[Monitor "
 # Sentinel disposable subagents emit when their check is uneventful so the
 # parent is never disturbed by a monitor that has nothing to report.
 _NO_ACTION_TOKEN = "[NO_ACTION]"
@@ -386,7 +389,7 @@ def _watcher_failed(state: MonitorState, error: str) -> None:
         return
     try:
         _deliver(state, (
-            f"[Monitor {state.monitor_id[:8]}] watcher failed {streak} times in a row "
+            f"{MONITOR_MESSAGE_OPENER}{state.monitor_id[:8]}] watcher failed {streak} times in a row "
             f"({error[:200]}); checks are NOT happening. Fix the watcher model or delete this monitor."
         ))
     except Exception:
@@ -449,7 +452,7 @@ def _run_watcher(state: MonitorState, parent_agent, tick: int) -> None:
         logger.debug("Disposable subagent [%s]: no action", monitor_id[:8])
         return
     _note_outcome(state, "watcher_reported")
-    outcome = _deliver(state, f"[Monitor {monitor_id[:8]}] {report}")
+    outcome = _deliver(state, f"{MONITOR_MESSAGE_OPENER}{monitor_id[:8]}] {report}")
     logger.info("Disposable subagent reported back [%s]: %s", monitor_id[:8], outcome)
 
 
@@ -535,7 +538,7 @@ def _tick_cb(monitor_id: str) -> None:
             alive, stop_reason = False, "parent_agent_gone"
     else:
         total = "" if ticks_left == -1 else f"/{count + ticks_left}"
-        text = (f"[Monitor {monitor_id[:8]} tick #{count}{total}] {msg}\n"
+        text = (f"{MONITOR_MESSAGE_OPENER}{monitor_id[:8]} tick #{count}{total}] {msg}\n"
                 f"(Periodic monitor you set with add_monitor; call delete_monitors when it is no longer needed.)")
         try:
             outcome = _deliver(state, text)

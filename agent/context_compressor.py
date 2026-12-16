@@ -40,7 +40,10 @@ from agent.context_compressor_tail import (
     elide_keeping_skill_safety_rule, with_skill_safety_rule, without_skill_safety_rule, tail_cut_progress_floor,
 )
 from agent.context_compressor_telemetry import CompressionTelemetryMixin
-from agent.context_compressor_user_quotes import _build_verbatim_user_section
+from agent.context_compressor_user_quotes import (
+    ORIGINAL_REQUEST_HEADING, _build_verbatim_user_section, build_original_request_section, compacted_first_ask,
+    is_machine_user_text, original_request, without_user_quote_sections,
+)
 from agent.error_classifier import ClassifiedError, FailoverReason, classify_api_error
 from agent.micro_compaction import MicroCompactionMixin
 from agent.prompt_builder import STEER_DISPLAY_KIND
@@ -2239,7 +2242,7 @@ class ContextCompressor(
         if self.prepared_compaction is not None:
             self.prepared_compaction.discard("session boundary")
         # A handoff may carry role="user" only for alternation, so role alone can't prove a human turn existed.
-        self._previous_summary = self._summary_has_user_turn = self._last_summary_error = None
+        self._previous_summary = self._summary_has_user_turn = self._last_summary_error = self._compaction_first_ask = None
         self._last_aux_model_failure_error = self._last_aux_model_failure_model = None
         # The model the aux lane actually resolved for the most recent summary call (an ``auto`` route
         # may differ from ``summary_model``/``model``). Recorded so a failed auto-resolved model is
@@ -3547,9 +3550,14 @@ Summary generation was unavailable, so this is a best-effort deterministic fallb
         """Append deterministic lean-mode sections to a summary; no-op in legacy mode."""
         if getattr(self, "tail_mode", "lean") != "lean":
             return summary
+        # The user's words are carried forward deterministically, never left to the summariser.
+        previous, first_ask = self._previous_summary or "", getattr(self, "_compaction_first_ask", None)
+        pinned = original_request(previous, first_ask)
+        summary = without_user_quote_sections(summary)
         for heading, build in (
             (_LEAN_ANCHOR_HEADING, lambda: _redact_compaction_text(_build_anchor_index(turns_to_summarize))),
-            (_LEAN_USER_MESSAGES_HEADING, lambda: _redact_compaction_text(_build_verbatim_user_section(turns_to_summarize))),
+            (ORIGINAL_REQUEST_HEADING, lambda: _redact_compaction_text(build_original_request_section(previous, first_ask))),
+            (_LEAN_USER_MESSAGES_HEADING, lambda: _redact_compaction_text(_build_verbatim_user_section(turns_to_summarize, previous, pinned))),
             (_LEAN_RECOVERY_HEADING, lambda: _build_recovery_footer(getattr(self, "_session_id", "") or "", len(turns_to_summarize))),
         ):
             if heading not in summary:
@@ -4229,7 +4237,7 @@ Write only the summary body. Do not include any preamble or prefix."""
             _LENGTH_CONTINUATION_OUTPUT_LIMIT,
         } or text.startswith((
             RECOVERY_HEARTBEAT_PREFIX, _BACKGROUND_PROCESS_NOTIFICATION_PREFIX, TODO_INJECTION_HEADER + "\n", _LENGTH_CONTINUATION_DROPPED_TOOLS_PREFIX,
-        ))
+        )) or is_machine_user_text(text)
 
     @staticmethod
     def _validate_summary_user_provenance(summary: str, has_user_turn: bool) -> None:
@@ -5461,7 +5469,7 @@ Write only the summary body. Do not include any preamble or prefix."""
         if getattr(self, "tail_mode", "lean") == "lean":
             messages = self._demote_stale_tail_tools(messages, compress_end)
         scan = self._scan_window_handoffs(messages, compress_start, compress_end, turns_to_summarize)
-        turns_to_summarize = scan.turns_to_summarize
+        turns_to_summarize, self._compaction_first_ask = scan.turns_to_summarize, compacted_first_ask(messages, compress_start)
         self._record_compression_regions(
             head_messages=messages[:compress_start], middle_messages=turns_to_summarize, tail_messages=messages[compress_end:],
         )

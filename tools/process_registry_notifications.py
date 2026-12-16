@@ -7,6 +7,8 @@ import time
 from dataclasses import dataclass
 from contextlib import suppress
 
+# Opens every async-delegation notice; compaction recognizes the user-role row by it after a reload.
+ASYNC_DELEGATION_NOTICE_OPENER = "[ASYNC DELEGATION "
 _DONE = ("completed", "success")
 _REASON_STATUS = {"lost": "marked lost because the process backend disappeared", "failed_start": "failed to start"}
 
@@ -180,7 +182,7 @@ def _format_task_failure_notice(evt: dict, deleg_id: str) -> str:
     goal = goals[idx] if idx < len(goals) else r.get("goal", "")
     err = str(r.get("error") or "").strip().replace("\n", " ")[:400]
     lines = [
-        f"[ASYNC DELEGATION TASK FAILED — {deleg_id}, task {idx + 1}/{n}]",
+        f"{ASYNC_DELEGATION_NOTICE_OPENER}TASK FAILED — {deleg_id}, task {idx + 1}/{n}]",
         "One subagent in a background fan-out you dispatched has failed while its siblings are still running. "
         "The batch's consolidated results will still arrive when the last sibling finishes; this is an early "
         "warning so you can re-dispatch or investigate now instead of then.",
@@ -218,7 +220,7 @@ def _format_batch_delegation(evt: dict, deleg_id: str, completed_at: float) -> s
     unit = f"group '{group}' ({n_unit} subagent(s))" if group is not None else f"{n_unit} subagent(s)"
     lines = _preamble(
         evt,
-        f"[ASYNC DELEGATION BATCH COMPLETE — {deleg_id}]",
+        f"{ASYNC_DELEGATION_NOTICE_OPENER}BATCH COMPLETE — {deleg_id}]",
         f"A background fan-out unit you dispatched earlier — {unit} — has finished; its consolidated results are "
         "below. Any other units from the same delegate_task call report separately as they finish. You may have "
         "moved on since dispatching — act on these or re-dispatch if things have changed. If you are still waiting "
@@ -291,7 +293,7 @@ def _format_async_delegation(evt: dict) -> str:
     truncated = _is_truncated(evt)
     lines = _preamble(
         evt,
-        f"[ASYNC DELEGATION COMPLETE — {deleg_id}]",
+        f"{ASYNC_DELEGATION_NOTICE_OPENER}COMPLETE — {deleg_id}]",
         "A background subagent you dispatched earlier has finished. You may "
         "have moved on since dispatching it; the full task source is below so "
         "you can act on the result or re-dispatch if things have changed.",
