@@ -19,6 +19,7 @@ from rich.panel import Panel
 from typing import Optional
 
 from agent.i18n import t
+from gateway.control_interrupts import _is_control_interrupt_message
 
 from hermes_cli.cli_agent_setup_mixin import _retire_agent
 
@@ -676,7 +677,15 @@ class CLIChatTurnMixin:
         # ... and on a failed one (a refused turn, a provider error): nothing to judge.
         self._last_turn_failed = bool(turn.result and turn.result.get("failed"))
         if _interrupted_this_turn:
-            pending_message = turn.result.get("interrupt_message") or interrupt_msg
+            reported = turn.result.get("interrupt_message")
+            if _is_control_interrupt_message(reported):
+                # A gateway stop reason (inactivity timeout, /stop elsewhere, restart) is not user
+                # input: say why the turn stopped and wait for the user instead of sending it.
+                from cli import _DIM, _RST, _cprint
+                notice = t("gateway.errors.stopped_before_finishing", reason=f": {reported}")
+                _cprint(f"\n{_DIM}{notice}{_RST}")
+                reported = None
+            pending_message = reported or interrupt_msg
             _show_interrupt_marker = bool(response and pending_message)
         elif interrupt_msg:
             # agent.interrupt() fired but the result doesn't acknowledge it (racy): either

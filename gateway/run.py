@@ -43,21 +43,6 @@ from agent.interrupt_compat import request_hard_interrupt
 from agent.message_metadata import ABSORBED_MESSAGE_UIDS, MESSAGE_UID, copy_identity_fields, is_compaction_scaffolding, replay_metadata_fields
 from agent.turn_context import compression_made_progress
 from agent.session_activity import ActivityProvenance
-try:
-    from agent.session_activity import AwakeIdleMeter
-except ImportError:  # pragma: no cover - mixed-version live update (see below)
-    # A long-lived process may still hold the pre-update agent.session_activity
-    # in sys.modules while lazily importing this post-update module, so the new
-    # name is missing and every turn fails until restart. Degrade to the
-    # pre-feature behavior (sleep counts as idle) instead of bricking requests.
-    class AwakeIdleMeter:  # type: ignore[no-redef]
-        """Identity fallback when the cached session_activity predates it."""
-
-        def __init__(self) -> None:
-            pass
-
-        def measure(self, idle_s: float) -> float:
-            return max(0.0, float(idle_s))
 from hermes_cli.config import _is_ssh_remote_tilde_cwd, cfg_get, config_exists
 from gateway.run_common import _csv_or_list_to_set
 from hermes_cli.fallback_config import pre_agent_fallback_notice
@@ -2693,18 +2678,16 @@ def _dequeue_pending_event(adapter, session_key: str) -> MessageEvent | None:
     return adapter.get_pending_message(session_key)
 
 
-_INTERRUPT_REASON_STOP = "Stop requested"
-_INTERRUPT_REASON_RESET = "Session reset requested"
-_INTERRUPT_REASON_TIMEOUT = "Execution timed out (inactivity)"
+# Shared with clients, which must never send these reasons as user messages.
+from gateway.control_interrupts import (
+    _INTERRUPT_REASON_EVICTED, _INTERRUPT_REASON_GATEWAY_RESTART, _INTERRUPT_REASON_GATEWAY_SHUTDOWN,
+    _INTERRUPT_REASON_RESET, _INTERRUPT_REASON_SSE_DISCONNECT, _INTERRUPT_REASON_STOP,
+    _INTERRUPT_REASON_TIMEOUT, _is_control_interrupt_message)
 # ``tool_reason`` for the inactivity timeout: attributes the stop to the gateway watchdog (#112647).
 _INTERRUPT_TOOL_REASON_TIMEOUT = "gateway inactivity watchdog"
-_INTERRUPT_REASON_EVICTED = "Session ended while the turn was running"
 # ``tool_reason`` for eviction / shutdown: these stops are system-issued, not user stops (#112647).
 _INTERRUPT_TOOL_REASON_EVICTED = "session evicted"
 _INTERRUPT_TOOL_REASON_GATEWAY_SHUTDOWN = "gateway shutdown"
-_INTERRUPT_REASON_SSE_DISCONNECT = "SSE client disconnected"
-_INTERRUPT_REASON_GATEWAY_SHUTDOWN = "Gateway shutting down"
-_INTERRUPT_REASON_GATEWAY_RESTART = "Gateway restarting"
 
 
 def _reap_gateway_turn_processes(
@@ -2815,50 +2798,19 @@ def _abandon_timed_out_gateway_turn(
 def _watch_gateway_turn_inactivity(
     *, agent_holder, task_id: str, process_baseline, timeout: float, worker_done: threading.Event,
     timeout_fired: threading.Event, cleanup_lock: threading.Lock, poll_interval: float = 5.0,
-    is_still_current: Optional[Callable[[], bool]] = None) -> None:
-    """Thread watchdog that remains runnable when gateway asyncio is starved.
-
-    Until an agent publishes a usable activity snapshot, elapsed worker time is the
-    liveness clock.  Otherwise a provider hang before activity initialization can
-    retain the session turn lease forever because every watchdog poll just skips it.
-    """
-    activity_origin = time.monotonic()
-    awake_idle = AwakeIdleMeter()  # host sleep is not idleness
+    is_still_current: Optional[Callable[[], bool]] = None, in_flight_tool_ceiling: Optional[float] = None) -> None:
+    """Thread watchdog that remains runnable when gateway asyncio is starved; the idle reading
+    (elapsed worker time until a snapshot exists, in-flight tools) is ``gateway/turn_inactivity.py``."""
+    from gateway.turn_inactivity import TurnIdleProbe
+    probe = TurnIdleProbe(agent_holder, in_flight_tool_ceiling=in_flight_tool_ceiling)
     while not worker_done.wait(max(0.01, poll_interval)):
-        now = time.monotonic()
-        idle_seconds = now - activity_origin
-        agent = agent_holder[0] if agent_holder else None
-        if agent is not None and hasattr(agent, "get_activity_summary"):
-            try:
-                reported_idle = agent.get_activity_summary().get("seconds_since_activity")
-                if reported_idle is not None:
-                    idle_seconds = awake_idle.measure(max(0.0, float(reported_idle)))
-                    # Preserve the most recent usable activity clock as the fallback if
-                    # a later provider-side diagnostic read raises or returns None.
-                    activity_origin = now - idle_seconds
-            except Exception:
-                pass
-        if idle_seconds < timeout:
+        if probe.idle_seconds() < timeout:
             continue
         _abandon_timed_out_gateway_turn(
             agent_holder=agent_holder, task_id=task_id, process_baseline=process_baseline,
             worker_done=worker_done, timeout_fired=timeout_fired, cleanup_lock=cleanup_lock,
             is_still_current=is_still_current)
         return
-
-
-_CONTROL_INTERRUPT_MESSAGES = frozenset({
-    _INTERRUPT_REASON_STOP.lower(), _INTERRUPT_REASON_RESET.lower(),
-    _INTERRUPT_REASON_TIMEOUT.lower(), _INTERRUPT_REASON_SSE_DISCONNECT.lower(),
-    _INTERRUPT_REASON_EVICTED.lower(), _INTERRUPT_REASON_GATEWAY_SHUTDOWN.lower(),
-    _INTERRUPT_REASON_GATEWAY_RESTART.lower()})
-
-
-def _is_control_interrupt_message(message: Optional[str]) -> bool:
-    """Return True when an interrupt message is internal control flow."""
-    if not message:
-        return False
-    return " ".join(str(message).strip().split()).lower() in _CONTROL_INTERRUPT_MESSAGES
 
 
 def _strip_response_attachments_for_direct_send(response: str, adapter) -> str:

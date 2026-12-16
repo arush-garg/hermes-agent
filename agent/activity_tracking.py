@@ -28,6 +28,39 @@ def _activity_lock(obj) -> threading.Lock:
 class ActivityTrackingMixin:
     """Liveness timestamps/labels and rate-limited session activity persistence."""
 
+    @property
+    def _current_tool(self) -> Optional[str]:
+        """The tool (or concurrent batch) now executing; ``None`` between tools."""
+        return self.__dict__.get("_current_tool_name")
+
+    @_current_tool.setter
+    def _current_tool(self, name: Optional[str]) -> None:
+        """Every writer stamps when a tool starts, so the gateway turn watchdog can tell a silently
+        running tool from an idle turn (``tool_started_at``, gateway/turn_inactivity.py)."""
+        if not name:
+            self._current_tool_started_at = None
+        elif not self.__dict__.get("_current_tool_name"):
+            self._current_tool_started_at = time.monotonic()
+        self.__dict__["_current_tool_name"] = name
+
+    def get_activity_summary(self) -> dict:
+        """Diagnostic snapshot: ``last_activity_*`` plus the short aliases gateway and delegate readers use."""
+        from agent.session_activity import build_activity_snapshot
+
+        provenance = getattr(self, "_last_activity_provenance", None)
+        return build_activity_snapshot(
+            last_activity_at=getattr(self, "_last_activity_ts", None),
+            last_activity_description=getattr(self, "_last_activity_desc", None) or "",
+            last_activity_provenance=provenance if provenance is not None else ActivityProvenance.UNKNOWN,
+            extra={
+                "current_tool": self._current_tool, "api_call_count": self._api_call_count,
+                # time.monotonic() at tool start, for the watchdog's in-flight rule.
+                "tool_started_at": getattr(self, "_current_tool_started_at", None),
+                "max_iterations": self.max_iterations, "budget_used": self.iteration_budget.used,
+                "budget_max": self.iteration_budget.max_total,
+            },
+        )
+
     def _liveness_activity_lock(self) -> threading.Lock:
         """Shared lock for the activity clock and its generation counter.
 

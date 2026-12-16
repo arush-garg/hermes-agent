@@ -122,7 +122,6 @@ from agent.turn_facade import TurnFacadeMixin
 from agent.vision_message_prep import VisionMessagePrepMixin
 from agent.reasoning_params import ReasoningParamsMixin
 from agent.lazy_forward import forward as _forward, forward_static as _forward_static
-from agent.session_activity import ActivityProvenance
 from agent.model_metadata import is_local_endpoint
 from agent.message_sanitization import (
     coalesce_tool_call_id as _sanitize_coalesce_tool_call_id,
@@ -854,22 +853,6 @@ class AIAgent(
 
     _build_memory_write_metadata = _forward("agent.background_review", "build_memory_write_metadata")
     _apply_pending_steer_to_tool_results = _forward("agent.agent_runtime_helpers", "apply_pending_steer_to_tool_results")
-
-    def get_activity_summary(self) -> dict:
-        """Diagnostic snapshot: ``last_activity_*`` plus the short aliases gateway and delegate readers use."""
-        from agent.session_activity import build_activity_snapshot
-
-        provenance = getattr(self, "_last_activity_provenance", None)
-        return build_activity_snapshot(
-            last_activity_at=getattr(self, "_last_activity_ts", None),
-            last_activity_description=getattr(self, "_last_activity_desc", None) or "",
-            last_activity_provenance=provenance if provenance is not None else ActivityProvenance.UNKNOWN,
-            extra={
-                "current_tool": self._current_tool, "api_call_count": self._api_call_count,
-                "max_iterations": self.max_iterations, "budget_used": self.iteration_budget.used,
-                "budget_max": self.iteration_budget.max_total,
-            },
-        )
 
     def shutdown_memory_provider(self, messages: list | None = None) -> None:
         """Shut down the memory provider and context engine at session end (idempotent: gateway cleanup and

@@ -1363,6 +1363,7 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
         not wall-clock. The daemon watchdog is independent of asyncio: cgroup memory reclaim can
         starve the loop that runs the normal timeout poll."""
         from gateway.run import _float_env, _watch_gateway_turn_inactivity
+        from gateway.turn_inactivity import in_flight_tool_ceiling
         from tools.process_registry import process_registry
         agent_holder, session_key, run_generation = turn_ctx.agent_holder, turn_ctx.session_key, turn_ctx.run_generation
         _agent_timeout, _agent_warning = (
@@ -1372,9 +1373,7 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
 
         # background=true processes survive a turn: reap only children created by THIS turn on timeout.
         _turn_task_id = turn_ctx.session_id or ""
-        # The daemon watchdog is independent of asyncio: cgroup memory reclaim may starve the event loop
-        # that runs the normal timeout poll, but it need not also postpone cleanup until the loop recovers
-        # (#76115).
+        # A starved event loop must not postpone the watchdog's cleanup either (#76115).
         _turn_process_baseline = process_registry.snapshot_running_ids(_turn_task_id)
         turn_ctx.process_task_id = _turn_task_id
         turn_ctx.process_baseline = _turn_process_baseline
@@ -1413,7 +1412,7 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
                 target=_watch_gateway_turn_inactivity,
                 kwargs={
                     "agent_holder": agent_holder, "timeout": _agent_timeout, "poll_interval": 5.0,
-                    **self._reaper_kwargs(worker),
+                    "in_flight_tool_ceiling": in_flight_tool_ceiling(), **self._reaper_kwargs(worker),
                 },
                 name=f"gateway-turn-watchdog-{_turn_task_id[:12]}",
                 daemon=True,
@@ -1506,8 +1505,8 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
         or a synthetic failed run dict on inactivity timeout. Polls even with an unlimited timeout
         so the backup interrupt check runs if monitor_for_interrupt() silently died."""
         from gateway.run import _abandon_timed_out_gateway_turn
-        agent_holder = turn_ctx.agent_holder
-        _warning_fired = False
+        from gateway.turn_inactivity import in_flight_tool_ceiling, turn_idle_seconds
+        agent_holder, _warning_fired, _tool_ceiling = turn_ctx.agent_holder, False, in_flight_tool_ceiling()
         while True:
             done, _ = await asyncio.wait({worker.executor_task}, timeout=5.0)
             if done:
@@ -1517,7 +1516,7 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
             if worker.agent_timeout is not None:
                 if worker.timeout_fired.is_set():
                     break
-                _idle_secs = turn_ctx.awake_idle.measure(self._agent_activity_summary(agent_holder[0]).get("seconds_since_activity", 0.0))
+                _idle_secs = turn_idle_seconds(self._agent_activity_summary(agent_holder[0]), turn_ctx.awake_idle, _tool_ceiling)
                 if not _warning_fired and worker.agent_warning is not None and _idle_secs >= worker.agent_warning:
                     _warning_fired = True
                     await self._run_agent_inactivity_warning(worker, turn_ctx.source, turn_ctx._status_thread_metadata)
