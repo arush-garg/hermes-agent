@@ -66,7 +66,9 @@ on supported models, not for "think harder now".
    the model can only act through a tool; the existing slash command and config are user surfaces.
    The tool is in `_HERMES_CORE_TOOLS` but its `check_fn` answers the opt-in
    (`agent.self_reasoning_effort.enabled`), like the HA / kanban / computer_use entries, so with the
-   default config no schema byte is sent. When enabled, the schema is resolved at agent build and is
+   default config no schema byte is sent. The `reasoning` toolset is listed in `CONFIGURABLE_TOOLSETS`
+   (so `hermes tools` can switch it off) and in `_RECENTLY_SHIPPED_TOOLSETS` (so platforms with a saved
+   toolset list receive it; the check_fn still gates it). When enabled, the schema is resolved at agent build and is
    therefore present from the first request; nothing is added mid-conversation.
 
 ## 4. Design
