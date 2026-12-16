@@ -16,7 +16,8 @@ def _make_cli():
 
 @pytest.mark.parametrize("text", [
     "/goal show", "/goal pause", "/goal status", "/goal resume", "/goal ship the cache",
-    "/subgoal", "/subgoal add check it", "/subgoal remove 1", "/yolo", "/GOAL show",
+    # upstream retired /subgoal -> /goal add|remove|subgoals (RETIRED_COMMANDS)
+    "/goal subgoals", "/goal add check it", "/goal remove 1", "/yolo", "/GOAL show",
 ])
 def test_state_commands_dispatch_inline_while_running(text):
     cli = _make_cli()
