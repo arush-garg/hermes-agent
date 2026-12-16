@@ -36,7 +36,9 @@ class ClaudeCLIProfile(ProviderProfile):
 
 claude_cli = ClaudeCLIProfile(
     name="claude-cli",
-    aliases=("claude-code", "claude-sub", "claude-oauth-cli"),
+    # "claude-code" is claimed by the native anthropic profile (and hermes_cli.auth maps it there):
+    # one alias, one owner. Reach this provider as claude-cli / claude-sub / claude-oauth-cli.
+    aliases=("claude-sub", "claude-oauth-cli"),
     api_mode="chat_completions",  # external subprocess uses chat_completions routing
     env_vars=("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_TOKEN"),
     base_url="claude-cli://local",  # internal scheme; selects ClaudeCLIClient

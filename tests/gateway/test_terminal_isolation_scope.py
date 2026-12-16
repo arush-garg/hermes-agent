@@ -4,7 +4,7 @@ scaffolded or missing home, and a session's frozen policy still wins over it."""
 import pytest
 
 from gateway.run import _terminal_isolation_scope
-from tools.terminal_scope import reset_terminal_scope, set_terminal_scope
+from terminal_backends.terminal_scope import reset_terminal_scope, set_terminal_scope
 from tools.terminal_tool_config import _tenv
 
 

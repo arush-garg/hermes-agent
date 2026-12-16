@@ -16,7 +16,7 @@ def _run_turn(voice: bool):
     the_cli.agent = SimpleNamespace(run_conversation=Mock(side_effect=lambda **kw: calls.append(kw) or {}))
     turn = cli._ChatTurn()
     if voice:
-        turn.voice_prefix = "[Voice input — respond concisely.] "
+        turn.voice_input = True
     the_cli._chat_run_agent(turn, "open the read me file")
     return calls[0]
 

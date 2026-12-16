@@ -9,7 +9,7 @@ import pytest
 def test_local_batch_sentinel_executes_concurrently(monkeypatch):
     """LOCAL_BATCH_SENTINEL should execute multiple local tools concurrently via ThreadPoolExecutor."""
     import model_tools
-    from tools.tool_search import LOCAL_BATCH_SENTINEL, resolve_underlying_call
+    from tools.deferral import LOCAL_BATCH_SENTINEL, resolve_underlying_call
     from tools.registry import registry
 
     # Register two local tools that we can call
@@ -84,7 +84,7 @@ def test_local_batch_sentinel_executes_concurrently(monkeypatch):
 def test_local_batch_sentinel_respects_session_scope(monkeypatch):
     """LOCAL_BATCH_SENTINEL should reject tools not in session scope."""
     import model_tools
-    from tools.tool_search import LOCAL_BATCH_SENTINEL, resolve_underlying_call
+    from tools.deferral import LOCAL_BATCH_SENTINEL, resolve_underlying_call
     from tools.registry import registry
 
     # Register a tool
@@ -122,7 +122,7 @@ def test_local_batch_sentinel_respects_session_scope(monkeypatch):
 def test_local_batch_sentinel_validates_arguments(monkeypatch):
     """LOCAL_BATCH_SENTINEL should validate arguments against tool schema before executing."""
     import model_tools
-    from tools.tool_search import LOCAL_BATCH_SENTINEL, resolve_underlying_call
+    from tools.deferral import LOCAL_BATCH_SENTINEL, resolve_underlying_call
     from tools.registry import registry
 
     # Register a tool with required argument
@@ -167,7 +167,7 @@ def test_local_batch_sentinel_validates_arguments(monkeypatch):
 def test_local_batch_sentinel_preserves_input_order(monkeypatch):
     """LOCAL_BATCH_SENTINEL results should preserve the input call order."""
     import model_tools
-    from tools.tool_search import LOCAL_BATCH_SENTINEL, resolve_underlying_call
+    from tools.deferral import LOCAL_BATCH_SENTINEL, resolve_underlying_call
     from tools.registry import registry
 
     call_order = []
@@ -239,7 +239,7 @@ def test_local_batch_sentinel_preserves_input_order(monkeypatch):
 def test_local_batch_sentinel_handles_errors_per_entry(monkeypatch):
     """LOCAL_BATCH_SENTINEL should capture errors per entry, not fail the whole batch."""
     import model_tools
-    from tools.tool_search import LOCAL_BATCH_SENTINEL, resolve_underlying_call
+    from tools.deferral import LOCAL_BATCH_SENTINEL, resolve_underlying_call
     from tools.registry import registry
 
     def failing_tool(args, **kw):

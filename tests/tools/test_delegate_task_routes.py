@@ -4,9 +4,10 @@ from unittest.mock import patch
 
 import pytest
 
-from tools.delegate_tool import DELEGATE_TASK_SCHEMA, _build_children, _resolve_task_routes
-from tools.delegate_tool_routes import TaskRoute, _route_one
-from tools.delegate_tool_config import _resolve_child_runtime
+from agent.subagents.spawn import _build_children, _resolve_task_routes
+from tools.delegate_task_tool import DELEGATE_TASK_SCHEMA
+from agent.subagents.routes import TaskRoute, _route_one
+from agent.subagents.config import _resolve_child_runtime
 from plugins.delegation.default import DefaultDelegationProvider
 
 
@@ -81,7 +82,7 @@ def test_provider_pin_resolves_separate_bundle_and_default_model():
         "model": "provider-default", "provider": "other", "base_url": "https://other.example/v1",
         "api_key": "other-key", "api_mode": "chat_completions", "request_overrides": {},
     }
-    with patch("tools.delegate_tool._resolve_delegation_credentials", return_value=selected) as resolver:
+    with patch("agent.subagents.spawn._resolve_delegation_credentials", return_value=selected) as resolver:
         creds, cfgs = _resolve_task_routes(
             [{"goal": "one"}, {"goal": "two", "provider": "other"}], CONFIG, PARENT, None, DEFAULT,
         )
@@ -108,7 +109,7 @@ def test_internal_route_cannot_be_overridden():
 
 
 def test_provider_without_model_fails_loudly():
-    with patch("tools.delegate_tool._resolve_delegation_credentials", return_value={**DEFAULT, "model": None}):
+    with patch("agent.subagents.spawn._resolve_delegation_credentials", return_value={**DEFAULT, "model": None}):
         with pytest.raises(ValueError, match="no default model"):
             _resolve_task_routes([{"goal": "pin", "provider": "other"}], CONFIG, PARENT, None, DEFAULT)
 
@@ -121,8 +122,8 @@ def test_build_children_receives_distinct_credentials_and_route_policy():
         calls.append(kwargs)
         return SimpleNamespace()
 
-    with patch("tools.delegate_tool_results._build_child_preserving_parent_tools", side_effect=build), \
-         patch("tools.delegate_tool._build_child_preserving_parent_tools", side_effect=build):
+    with patch("agent.subagents.results._build_child_preserving_parent_tools", side_effect=build), \
+         patch("agent.subagents.spawn._build_child_preserving_parent_tools", side_effect=build):
         children, err = _build_children(
             [{"goal": "a"}, {"goal": "b"}], [None, None],
             [TaskRoute(creds=DEFAULT, routing_cfg=CONFIG), TaskRoute(creds=selected, routing_cfg={"provider": "other"})],

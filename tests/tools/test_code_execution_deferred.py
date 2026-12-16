@@ -165,7 +165,7 @@ class TestResolver:
 
     def test_untrusted_server_excluded_via_trust_table(self, monkeypatch):
         from tools import mcp_tool as core
-        from tools.mcp_tool_scope import _server_key
+        from tools.mcp.models import _server_key
         monkeypatch.setitem(core._mcp_tool_server_names, "mcp__browseros__act", "browseros")
         monkeypatch.setitem(core._server_trust_levels, _server_key("browseros"), "untrusted")
         monkeypatch.setitem(core._server_trust_levels, _server_key("ai-kline"), "untrusted")

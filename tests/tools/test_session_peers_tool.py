@@ -139,8 +139,8 @@ def test_bad_action(env):
 def test_registered_and_in_default_cli_but_blocked_for_children():
     import tools.session_peers_tool  # noqa: F401  (registers)
     from tools.registry import registry
-    from toolsets import resolve_toolset, _HERMES_CORE_TOOLS
-    from tools.delegate_tool_toolsets import DELEGATE_BLOCKED_TOOLS, _strip_blocked_tools
+    from tools.toolsets import resolve_toolset, _HERMES_CORE_TOOLS
+    from agent.subagents.toolsets import DELEGATE_BLOCKED_TOOLS, _strip_blocked_tools
 
     assert registry.get_toolset_for_tool("sessions_peers") == "sessions_peers"
     assert "sessions_peers" in _HERMES_CORE_TOOLS

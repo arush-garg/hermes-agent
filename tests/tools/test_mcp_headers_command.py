@@ -71,7 +71,7 @@ def guarded_server(tmp_path):
                    what="MCP test server to bind")
         yield f"http://127.0.0.1:{port_file.read_text(encoding='utf-8-sig')}/mcp"
     finally:
-        from tools.mcp_tool_lifecycle import shutdown_mcp_servers
+        from tools.mcp.runtime import shutdown_mcp_servers
         shutdown_mcp_servers()
         proc.terminate()
         proc.wait(10)
@@ -113,7 +113,7 @@ def test_minted_headers_never_follow_a_cross_origin_redirect():
     even without strict_redirect_headers; kept on a same-origin one."""
     import httpx
 
-    from tools.mcp_tool_errors import _make_redirect_header_stripper
+    from tools.mcp.errors import _make_redirect_header_stripper
 
     minted: set[str] = set()
     client = _make_redirect_header_stripper(httpx, httpx.URL("https://mcp.example.com/mcp"),

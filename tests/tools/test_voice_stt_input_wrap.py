@@ -1,6 +1,6 @@
 """wrap_stt_input: voice transcripts reach the model inside an <input> block that says they came from STT."""
 
-from tools.voice_mode_transcript import STT_INPUT_NOTE, wrap_stt_input
+from speech.voice_mode_transcript import STT_INPUT_NOTE, wrap_stt_input
 
 
 def test_wraps_plain_string_with_note_and_transcript():

@@ -10,7 +10,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from tools.delegate_tool import DELEGATE_TASK_SCHEMA, delegate_task
+from agent.subagents.spawn import delegate_task
+from tools.delegate_task_tool import DELEGATE_TASK_SCHEMA
 from tools.delegate_tool_tasks import _coerce_task_cwds
 
 
@@ -35,7 +36,7 @@ def _parent(task_id="parent-cwd-test"):
 
 def _probe_child(seen):
     """A child whose turn runs the REAL terminal + file tools under its own task id."""
-    from tools.file_tools import read_file_tool
+    from tools.builtin.files.tool import read_file_tool
     from tools.terminal_tool import terminal_tool
 
     child = MagicMock()
@@ -131,7 +132,7 @@ def test_child_cd_does_not_move_parent(dirs, seeded_parent):
 def test_cwd_holds_under_bound_parent_session_key(dirs, use_cwd):
     """The CLI binds the approval session key (== parent task id) around the turn and the child thread inherits it
     via copy_context. The child's terminal must still read/write ITS OWN cwd record, never the parent's."""
-    from tools.approval_context import reset_current_session_key, set_current_session_key
+    from approval.context import reset_current_session_key, set_current_session_key
     from tools.terminal_tool import clear_session_cwd, get_session_cwd, record_session_cwd, terminal_tool
     parent_dir, target = dirs
     parent = _parent("cli-session-42")
@@ -221,8 +222,8 @@ def test_worktree_isolation_branches_from_requested_cwd_repo(tmp_path, seeded_pa
     git("init", "-q")
     git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init")
     seen = {}
-    with patch("tools.delegate_tool._get_worktree_isolation", return_value=True), \
-            patch("tools.subagent_worktree.local_backend_active", return_value=True):
+    with patch("agent.subagents.child_run._get_worktree_isolation", return_value=True), \
+            patch("agent.subagents.worktree.local_backend_active", return_value=True):
         out, _ = _delegate([{"goal": "Isolated work in other repo", "cwd": str(repo)}], seeded_parent, _probe_child(seen))
     assert out["results"][0]["status"] == "completed", out
     worktrees_root = os.path.realpath(repo / ".worktrees")

@@ -42,7 +42,7 @@ def _is_machine_notification(text: str) -> bool:
     ticks, and anything carrying the gateway's internal-notification footer."""
     from gateway.run_notifications import INTERNAL_NOTIFICATION_FOOTER
     from tools.monitor_tool import MONITOR_MESSAGE_OPENER
-    from tools.process_registry_notifications import ASYNC_DELEGATION_NOTICE_OPENER
+    from agent.completion_notices.rendering import ASYNC_DELEGATION_NOTICE_OPENER
     return (
         text.startswith((ASYNC_DELEGATION_NOTICE_OPENER, MONITOR_MESSAGE_OPENER))
         or text.endswith(INTERNAL_NOTIFICATION_FOOTER)
@@ -97,7 +97,12 @@ def _carried_quote_text(quote: str) -> str:
 def _region_quotes(turns: Iterable[dict[str, Any]]) -> list[str]:
     """Human words in *turns*, in transcript order."""
     from agent.context_compressor import _content_text_for_contains
-    quotes = (_user_quote_text(m, _content_text_for_contains(m.get("content"))) for m in turns if m.get("role") == "user")
+    from session_rules.turns import is_compression_continuation_marker
+    # The compactor's own continuation marker is written for the model, typed by nobody.
+    quotes = (
+        _user_quote_text(m, _content_text_for_contains(m.get("content")))
+        for m in turns if m.get("role") == "user" and not is_compression_continuation_marker(m)
+    )
     return [q for q in quotes if q]
 
 

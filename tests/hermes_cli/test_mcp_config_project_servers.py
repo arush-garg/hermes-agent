@@ -30,7 +30,7 @@ def project(tmp_path, monkeypatch):
         "shared": {"type": "http", "url": "https://project.example/mcp"},
     }}), encoding="utf-8")
     monkeypatch.delenv("TERMINAL_CWD", raising=False)
-    monkeypatch.setattr("tools.file_tools_paths._authoritative_workspace_root", lambda *a, **k: None)
+    monkeypatch.setattr("terminal_backends.workspace_paths._authoritative_workspace_root", lambda *a, **k: None)
     monkeypatch.chdir(root)
     return root
 
@@ -73,7 +73,7 @@ def test_terminal_cwd_resolves_workspace(project, tmp_path, monkeypatch):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
-    monkeypatch.setattr("tools.file_tools_paths._authoritative_workspace_root",
+    monkeypatch.setattr("terminal_backends.workspace_paths._authoritative_workspace_root",
                         lambda *a, **k: str(project))
     from hermes_cli.mcp_config import _get_all_mcp_servers
 
@@ -84,7 +84,7 @@ def test_cwd_project_found_despite_inherited_terminal_cwd(project, tmp_path, mon
     """`cd proj && hermes mcp login expo` inside a Hermes terminal whose TERMINAL_CWD is a parent dir."""
     parent = tmp_path / "parent"
     parent.mkdir()
-    monkeypatch.setattr("tools.file_tools_paths._authoritative_workspace_root",
+    monkeypatch.setattr("terminal_backends.workspace_paths._authoritative_workspace_root",
                         lambda *a, **k: str(parent))
     from hermes_cli.mcp_config import _get_mcp_servers_with_origins
 

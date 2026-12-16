@@ -49,7 +49,7 @@ def test_gateway_run_import_no_longer_moves_project_mcp_root(monkeypatch, tmp_pa
     entry._pin_launch_terminal_cwd()
     import gateway.run  # noqa: F401  (its import-time placeholder resolution must not override)
 
-    from tools.mcp_tool_config import _load_project_mcp_json, _workspace_folder
+    from tools.mcp.transport import _load_project_mcp_json, _workspace_folder
 
     assert _workspace_folder() == str(tmp_path)
     assert "probe" in _load_project_mcp_json()

@@ -66,7 +66,7 @@ def run_headers_command(server_name: str, command) -> dict[str, str]:
     """Run *command* (string or argv list) and return the headers it printed; values are registered
     for redaction before they can reach a log or the model."""
     from agent.redact import register_vault_redaction_value, redact_sensitive_text
-    from tools.environments.local import served_profile_child_env
+    from terminal_backends.local import served_profile_child_env
 
     try:
         argv = headers_command_argv(command)

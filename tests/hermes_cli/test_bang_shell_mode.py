@@ -37,7 +37,7 @@ def _no_install_probe(monkeypatch):
     checkout (the real home on default installs), refused by the home-I/O
     guard. PATH completion is irrelevant to these assertions (same pattern as
     tests/tools/environments/test_local_path_completion.py)."""
-    import tools.environments.local as local_env
+    import terminal_backends.local as local_env
     monkeypatch.setattr(local_env, "_resolve_hermes_bin_dir", lambda: None)
 
 # ── detection / parsing ────────────────────────────────────────────────────
@@ -146,7 +146,7 @@ class TestBangExecution:
         real_import = builtins.__import__
 
         def block_sanitizer(name, *args, **kwargs):
-            if name == "tools.environments.local":
+            if name == "terminal_backends.local":
                 raise ImportError("environment sanitizer unavailable")
             return real_import(name, *args, **kwargs)
 

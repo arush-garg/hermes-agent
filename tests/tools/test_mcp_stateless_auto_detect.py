@@ -64,7 +64,7 @@ def _modern_only_server(port: int):
 
 
 def test_auto_connects_to_a_stateless_only_server():
-    from tools.mcp_tool import MCPServerTask
+    from tools.mcp.connection import MCPServerTask
     from tests.waiting import wait_until
 
     port = _free_port()

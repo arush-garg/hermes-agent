@@ -44,7 +44,7 @@ async def _deliver(runner, route: dict, session_id: str, text: str) -> str:
     from agent.estop import check_paused
     from gateway.config import Platform
     from gateway.session_automation import admit_route_wake
-    from hermes_state_runtime import RuntimeStoreError
+    from persistence.core.errors import AuthorityRefusal as RuntimeStoreError
 
     source = await asyncio.to_thread(runner._build_process_event_source, route)
     if source is None:

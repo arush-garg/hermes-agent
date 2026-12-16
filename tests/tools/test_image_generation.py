@@ -41,7 +41,7 @@ def test_image_25_selection_routes_generation_and_edits(image_tool, monkeypatch,
     selected, meta = image_tool._resolve_fal_model()
     assert selected == model
     refs = [f"https://example.com/{i}.png" for i in range(17)]
-    for sources, endpoint in (([], model), (refs, f"openai/gpt-image-2.5/{variant}/edit")):
+    for sources, endpoint in (([], model), (refs[:16], f"openai/gpt-image-2.5/{variant}/edit")):
         actual, payload = image_tool._prepare_fal_request(
             selected, meta, "a cup", aspect, 42, {"guidance_scale": 9}, sources,
         )
@@ -49,8 +49,30 @@ def test_image_25_selection_routes_generation_and_edits(image_tool, monkeypatch,
         assert payload["quality"] == "medium"
         assert payload["image_size"] == size
         assert "seed" not in payload and "guidance_scale" not in payload
-        assert payload.get("image_urls", []) == sources[:16]
+        assert payload.get("image_urls", []) == sources
+    # Over the cap is refused, not silently cut to 16.
+    with pytest.raises(ValueError, match="at most 16 images"):
+        image_tool._prepare_fal_request(selected, meta, "a cup", aspect, 42, {}, refs)
     assert meta["upscale"] is False
+
+
+@pytest.mark.parametrize("variant", ["flare", "sunburst"])
+def test_image_26_sends_only_keys_its_schema_declares(image_tool, monkeypatch, variant):
+    """2.6 edit declares no input_fidelity (2.5 did); undeclared keys would reach the vendor via the gateway."""
+    declared_edit = {"prompt", "image_urls", "image_size", "quality", "num_images", "output_format",
+                     "background", "output_compression", "sync_mode", "mask_url", "frame_count",
+                     "reasoning_effort", "markup_image_url", "frame_duration_ms", "enable_safety_checker"}
+    model = f"openai/gpt-image-2.6/{variant}/text-to-image"
+    monkeypatch.setenv("FAL_IMAGE_MODEL", model)
+    monkeypatch.setenv("FAL_KEY", "test-key")
+    selected, meta = image_tool._resolve_fal_model()
+    assert selected == model
+    endpoint, payload = image_tool._prepare_fal_request(
+        selected, meta, "a cup", "portrait", 42, {"input_fidelity": "high"}, ["https://example.com/a.png"],
+    )
+    assert endpoint == f"openai/gpt-image-2.6/{variant}/edit"
+    assert set(payload) <= declared_edit
+    assert payload["quality"] == "medium" and payload["image_size"] == "portrait_4_3"
 
 
 class TestFalCatalog:
@@ -112,6 +134,25 @@ class TestAspectRatioFamily:
         p = image_tool._build_fal_payload("fal-ai/nano-banana-pro", "hello", "landscape")
         assert p["aspect_ratio"] == "16:9"
         assert "image_size" not in p
+
+    @pytest.mark.parametrize("edit", [False, True])
+    def test_nano_banana_3_cost_knobs_ignore_caller_overrides(self, image_tool, edit):
+        """Nano Banana 3 is token-billed and limit_generations=False can return (and bill)
+        more images than num_images, so a caller asking for 8K / high thinking / unlimited
+        generations still gets 1K / medium / limited. Other overrides pass through."""
+        hostile = {
+            "resolution": "8K", "thinking_level": "high", "limit_generations": False, "num_images": 2,
+        }
+        if edit:
+            p = image_tool._build_fal_edit_payload(
+                "google/nano-banana-3", "make it night", ["https://x/a.png", "https://x/b.png"],
+                "square", overrides=hostile,
+            )
+            assert p["image_urls"] == ["https://x/a.png", "https://x/b.png"]
+        else:
+            p = image_tool._build_fal_payload("google/nano-banana-3", "hello", "portrait", overrides=hostile)
+        assert (p["resolution"], p["thinking_level"], p["limit_generations"]) == ("1K", "medium", True)
+        assert p["num_images"] == 2
 
 
 

@@ -21,8 +21,9 @@ import { introMsg, toTranscriptMessages } from '../domain/messages.js'
 import { ZERO } from '../domain/usage.js'
 import { type GatewayClient } from '../gatewayClient.js'
 import { t } from '../i18n/runtime.js'
-import { localCreationOptions } from '../launchOptions.js'
+import { launchRouteServes, localCreationOptions } from '../launchOptions.js'
 import { migratePendingInputs } from '../lib/pendingInputs.js'
+import { markSessionPersisted } from '../lib/programResume.js'
 import { asRpcResult } from '../lib/rpc.js'
 import type { Msg, PanelSection } from '../types.js'
 
@@ -69,13 +70,35 @@ const reportNewSessionNotices = (info: null | SessionInfo, msg: string | undefin
   }
 }
 
-export const writeActiveSessionFile = (sessionId: null | string, file = process.env.HERMES_TUI_ACTIVE_SESSION_FILE) => {
-  if (!file || !sessionId) {
+// Session id -> the storage cause once one of its replies was not saved (message.complete). Kept
+// for the process so a later write of the same session (reconnect, resume) still carries it.
+const unsavedCauses = new Map<string, string>()
+
+// `unsaved` reaches the shell epilogue, which then offers no resume command that would come back
+// without that reply.
+export const writeActiveSessionFile = (
+  sessionId: null | string,
+  file = process.env.HERMES_TUI_ACTIVE_SESSION_FILE,
+  unsaved: null | string = null
+) => {
+  if (!sessionId) {
+    return
+  }
+
+  if (unsaved) {
+    unsavedCauses.set(sessionId, unsaved)
+  }
+
+  const cause = unsavedCauses.get(sessionId)
+
+  if (!file) {
     return
   }
 
   try {
-    writeFileSync(file, JSON.stringify({ session_id: sessionId }), { mode: 0o600 })
+    writeFileSync(file, JSON.stringify(cause ? { session_id: sessionId, unsaved: cause } : { session_id: sessionId }), {
+      mode: 0o600
+    })
   } catch {
     // Best-effort shell epilogue hint only; never break live session changes.
   }
@@ -429,13 +452,16 @@ export function useSessionLifecycle(opts: UseSessionLifecycleOptions) {
       pendingAttachments.current.add(flight)
 
       try {
-        const setup = gw.isCanonical ? null : await rpc<SetupStatusResponse>('setup.status', {})
+        const setup = await rpc<SetupStatusResponse>('setup.status', {})
+
+        const ready =
+          setup?.provider_configured !== false || (gw.isCanonical && (await launchRouteServes(rpc)))
 
         if (flight !== attachmentFlight.current) {
           return null
         }
 
-        if (setup?.provider_configured === false) {
+        if (!ready) {
           panel(setupRequiredTitle(), buildSetupRequiredSections())
           patchUiState({ status: t('session.status.setupRequired') })
 
@@ -680,6 +706,8 @@ export function useSessionLifecycle(opts: UseSessionLifecycleOptions) {
       patchOverlayState({ sessions: false })
       patchUiState({ status: t('session.status.resuming') })
 
+      // The legacy transport builds the resumed agent from the profile's config. On the shared gateway
+      // the stored session's frozen policy carries its own route, so only a failed resume asks.
       return (gw.isCanonical ? Promise.resolve(null) : rpc<SetupStatusResponse>('setup.status', {}))
         .then(setup => {
           if (flight !== attachmentFlight.current) {
@@ -735,6 +763,11 @@ export function useSessionLifecycle(opts: UseSessionLifecycleOptions) {
 
               setHistoryItems(info ? [introMsg(info), ...resumed] : resumed)
               writeActiveSessionFile(storedSid)
+
+              if (r.messages?.length || r.message_count) {
+                markSessionPersisted(storedSid) // stored history (message_count covers a hydrating resume)
+              }
+
               patchUiState({
                 busy: running,
                 info,
@@ -763,12 +796,25 @@ export function useSessionLifecycle(opts: UseSessionLifecycleOptions) {
 
               adoptAttachment(r, previousSid, previousSubscription, true)
             })
-            .catch((e: Error) => {
+            .catch(async (e: Error) => {
               if (flight !== attachmentFlight.current) {
                 return
               }
 
               sys(`error: ${e.message}`)
+
+              const setup = gw.isCanonical ? await rpc<SetupStatusResponse>('setup.status', {}) : null
+
+              if (flight !== attachmentFlight.current) {
+                return
+              }
+
+              if (setup?.provider_configured === false) {
+                panel(setupRequiredTitle(), buildSetupRequiredSections())
+
+                return patchUiState({ status: t('session.status.setupRequired') })
+              }
+
               patchUiState({ status: 'ready' })
             })
             .finally(() => gw.settleAttach?.(hold))

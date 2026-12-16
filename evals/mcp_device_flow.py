@@ -16,6 +16,8 @@ import tempfile
 import threading
 import time
 from urllib.parse import parse_qs
+sys.path.append(str(Path(__file__).resolve().parents[1]))  # this checkout's tests.fixtures
+from tests.fixtures.child_env import hermes_child_env
 
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 
@@ -131,8 +133,8 @@ def run_cli(repo, mode):
                         "fixture.meta.json": '{"issuer":"https://old.example"}'}
             for filename, value in previous.items():
                 (token_dir / filename).write_text(value)
-        env = {key: value for key, value in os.environ.items()
-               if not key.startswith("HERMES_") and not any(part in key for part in ("API_KEY", "TOKEN", "SECRET"))}
+        env = hermes_child_env(lambda key: not key.startswith("HERMES_")
+                               and not any(part in key for part in ("API_KEY", "TOKEN", "SECRET")))
         # HERMES_DISABLE_LAZY_INSTALLS: the temporary HERMES_HOME is a "borrowing" root, which would otherwise
         # run a full dependency sync (minutes, network) before the CLI under test even starts.
         env.update(HOME=str(home), HERMES_HOME=str(home), PYTHONPATH=str(repo), PYTHONDONTWRITEBYTECODE="1",
@@ -142,7 +144,7 @@ def run_cli(repo, mode):
         if mode == "persistence":
             # Inject a filesystem write error after real registration/metadata writes.
             argv = [sys.executable, "-c", '''
-from tools import mcp_oauth
+from tools.mcp.auth import storage as mcp_oauth
 write = mcp_oauth._write_json
 def fail_token(path, data):
     if path.name == "fixture.json":

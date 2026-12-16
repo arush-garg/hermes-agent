@@ -61,3 +61,21 @@ def test_profile_extraction_child_never_runs_a_dependency_sync(tmp_path, monkeyp
     plugin_host_profiles._extract(tmp_path, "_hermes_test_nosync")
 
     assert seen["HERMES_DISABLE_LAZY_INSTALLS"] == "1"
+
+
+@pytest.mark.parametrize("move", ("delete", "rename"))
+def test_extraction_cache_skips_a_deleted_or_renamed_profile_home(tmp_path, monkeypatch, move):
+    """The extraction cache is best-effort: a dead profile home is skipped, never recreated, and the
+    extracted payload is still returned (#155595 U3)."""
+    import hermes_constants
+    from hermes_cli import plugin_host_profiles
+    from tests.fixtures.dead_profile_home import dead_named_home
+
+    home = dead_named_home(tmp_path, move)
+    plugin_dir = tmp_path / "plugin-src" / "deadprobe"
+    plugin_dir.mkdir(parents=True)
+    (plugin_dir / "__init__.py").write_text("", encoding="utf-8")
+    monkeypatch.setattr(hermes_constants, "get_hermes_home", lambda: home)
+    monkeypatch.setattr(plugin_host_profiles, "_extract", lambda *_a: {"profiles": []})
+    assert plugin_host_profiles._cached_extraction(plugin_dir, "_hermes_test_deadprobe") == {"profiles": []}
+    assert not home.exists()

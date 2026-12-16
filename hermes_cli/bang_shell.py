@@ -137,7 +137,7 @@ def _bang_env() -> dict:
     script, so reuse the sanitizer ``quick_commands`` and the local terminal backend use. If that
     boundary is unavailable, let the launch fail rather than passing the CLI's full environment.
     """
-    from tools.environments.local import build_subprocess_env
+    from terminal_backends.local import build_subprocess_env
     return build_subprocess_env()
 
 
@@ -224,7 +224,7 @@ def run_bang_command(
         creationflags = 0
     try:
         # shell=True is intentional (matches quick_commands): the human typed this, not the model.
-        proc = subprocess.Popen(
+        proc = subprocess.Popen(  # noqa: S602 -- the human typed this command (see comment above)
             command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
             encoding="utf-8", errors="replace", cwd=run_cwd, env=_bang_env(),
             creationflags=creationflags)

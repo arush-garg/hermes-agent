@@ -17,7 +17,7 @@ import subprocess
 import sys
 from typing import Any
 
-from tools.tool_output_limits import get_max_bytes
+from tools.results import get_max_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ def _truncate_output(output: str, max_bytes: int | None = None) -> str:
 def _try_strip_ansi(text: str) -> str:
     """Strip ANSI escape codes, best-effort."""
     try:
-        from tools.ansi_strip import strip_ansi
+        from utils.text import strip_ansi
 
         return strip_ansi(text)
     except ImportError:

@@ -290,7 +290,7 @@ def _wake_adapter(runner, source):
 async def _wake(runner, conv: Conversation, adapter, source, env: dict) -> str:
     from agent.prompt_builder import format_peer_message
     from gateway.session_automation import admit_route_wake
-    from hermes_state_runtime import RuntimeStoreError
+    from persistence.core.errors import AuthorityRefusal as RuntimeStoreError
     framed = format_peer_message(from_session_id=env.get("from_session_id") or "",
                                  from_title=env.get("from_title") or "", body=env["body"])
     try:

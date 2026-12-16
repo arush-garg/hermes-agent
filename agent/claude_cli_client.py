@@ -170,7 +170,7 @@ class ClaudeCLIClient:
             return self._token
         token = ""
         try:
-            from agent.anthropic_adapter import resolve_anthropic_token
+            from agent.anthropic_credentials import resolve_anthropic_token
             token = (resolve_anthropic_token() or "").strip()
         except Exception:
             token = ""

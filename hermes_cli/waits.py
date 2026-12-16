@@ -64,7 +64,7 @@ class WaitState:
 def _get_session_db() -> Optional[Any]:
     """The goals module's per-HERMES_HOME cached SessionDB (one shared connection, as for heartbeats)."""
     try:
-        from hermes_cli.goals import _get_session_db as _goals_db
+        from hermes_cli.goals.manager import _get_session_db as _goals_db
         return _goals_db()
     except Exception as exc:  # pragma: no cover
         logger.debug("WaitManager: SessionDB bootstrap failed (%s)", exc)
@@ -88,7 +88,7 @@ def save_waits(session_id: str, state: WaitState) -> None:
         return
     db = _get_session_db()
     if db is None:
-        from hermes_cli.goals import _warn_dropped_write
+        from hermes_cli.goals.manager import _warn_dropped_write
         _warn_dropped_write("WaitManager", "wait", session_id)
         return
     try:

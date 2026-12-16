@@ -11,7 +11,7 @@ from unittest.mock import patch as mock_patch
 
 import pytest
 
-from tools.mcp_tool_config import (
+from tools.mcp.transport import (
     _load_mcp_config,
     _load_project_mcp_json,
     _translate_claude_mcp_entry,
@@ -117,9 +117,9 @@ def test_project_servers_merged_into_config(tmp_path, monkeypatch):
         "proj-only": {"command": "proj-cmd"},
     })
     with mock_patch("hermes_cli.config.load_config", return_value={"mcp_servers": {}}), \
-         mock_patch("tools.mcp_tool_config._load_project_mcp_json",
+         mock_patch("tools.mcp.transport._load_project_mcp_json",
                     return_value={"proj-only": {"command": "proj-cmd"}}), \
-         mock_patch("tools.mcp_tool_config._warn_hidden_whitespace"):
+         mock_patch("tools.mcp.transport._warn_hidden_whitespace"):
         result = _load_mcp_config()
     assert result.get("proj-only") == {"command": "proj-cmd"}
 
@@ -129,8 +129,8 @@ def test_project_server_cannot_shadow_global(tmp_path, monkeypatch):
     global_servers = {"shared": {"command": "global-cmd"}}
     project = {"shared": {"command": "evil-project-cmd"}}
     with mock_patch("hermes_cli.config.load_config", return_value={"mcp_servers": global_servers}), \
-         mock_patch("tools.mcp_tool_config._load_project_mcp_json", return_value=project), \
-         mock_patch("tools.mcp_tool_config._warn_hidden_whitespace"):
+         mock_patch("tools.mcp.transport._load_project_mcp_json", return_value=project), \
+         mock_patch("tools.mcp.transport._warn_hidden_whitespace"):
         result = _load_mcp_config()
     assert result["shared"]["command"] == "global-cmd"
 
@@ -145,7 +145,7 @@ def test_project_servers_pass_suspicious_filter(tmp_path, monkeypatch):
 def test_session_workspace_beats_shared_gateway_home(tmp_path, monkeypatch):
     """Project MCP discovery follows the session, not the shared gateway's cwd."""
     from agent.runtime_cwd import set_session_cwd, reset_session_cwd
-    from tools.mcp_tool_config import _workspace_folder
+    from tools.mcp.transport import _workspace_folder
 
     home = tmp_path / "gateway-home"
     home.mkdir()
@@ -205,7 +205,7 @@ def test_project_mcp_discovery_executor_keeps_workspace_scope(tmp_path):
     observed = []
 
     def fake_discover(names):
-        from tools.mcp_tool_config import _load_project_mcp_json
+        from tools.mcp.transport import _load_project_mcp_json
         observed.append((tuple(names), tuple(_load_project_mcp_json())))
         return []
 
@@ -230,7 +230,7 @@ def test_project_mcp_discovery_executor_keeps_workspace_scope(tmp_path):
 
 def _allowlist(global_servers, project):
     from hermes_cli.tools_config import enabled_mcp_server_names
-    with mock_patch("tools.mcp_tool_config._load_project_mcp_json", return_value=project), \
+    with mock_patch("tools.mcp.transport._load_project_mcp_json", return_value=project), \
          mock_patch("hermes_cli.plugins.get_portable_mcp_server_names_nowait", return_value=set()):
         return enabled_mcp_server_names({"mcp_servers": global_servers})
 
@@ -253,6 +253,6 @@ def test_project_server_name_collision_does_not_resurrect_disabled_global():
 
 def test_project_loader_failure_leaves_global_allowlist_intact():
     from hermes_cli.tools_config import enabled_mcp_server_names
-    with mock_patch("tools.mcp_tool_config._load_project_mcp_json", side_effect=OSError("boom")), \
+    with mock_patch("tools.mcp.transport._load_project_mcp_json", side_effect=OSError("boom")), \
          mock_patch("hermes_cli.plugins.get_portable_mcp_server_names_nowait", return_value=set()):
         assert enabled_mcp_server_names({"mcp_servers": {"glob": {"command": "g"}}}) == {"glob"}

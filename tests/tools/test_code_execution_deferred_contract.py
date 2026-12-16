@@ -96,7 +96,7 @@ def fake_tools():
 @pytest.fixture
 def untrusted_server(monkeypatch):
     from tools import mcp_tool
-    from tools.mcp_tool_scope import _server_key
+    from tools.mcp.models import _server_key
 
     monkeypatch.setitem(mcp_tool._server_trust_levels, _server_key("untrusted"), "untrusted")
     monkeypatch.setitem(mcp_tool._mcp_tool_server_names, UNTRUSTED, "untrusted")

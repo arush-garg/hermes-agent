@@ -55,8 +55,8 @@ def _is_untrusted_mcp_tool(name: str) -> bool:
         return False
     try:
         from tools import mcp_tool as core
-        from tools.mcp_tool_schema import sanitize_mcp_name_component
-        from tools.mcp_tool_scope import _key_name, _server_key
+        from tools.mcp.schema import sanitize_mcp_name_component
+        from tools.mcp.models import _key_name, _server_key
     except ImportError:
         return False
     server = core._mcp_tool_server_names.get(name)

@@ -8,7 +8,7 @@ An unknown route name is refused; a route's fallback chain is its own, else ``de
 import pytest
 
 from agent.delegation_provider import DelegationProvider, DelegationRouteError
-from tools.delegate_tool_routes import _route_one, _with_inherited_fallback
+from agent.subagents.routes import _route_one, _with_inherited_fallback
 
 OPTIONS = {
     "fast": {"provider": "openai-codex", "model": "gpt-6-luna"},

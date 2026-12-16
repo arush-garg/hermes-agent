@@ -13,7 +13,7 @@ import pytest
 from agent.tool_dispatch_helpers import _peel_bridge_call
 from tools.connectors.gateway.bridge import ConnectorLeg, connector_describe
 from tools.connectors.gateway.errors import GatewayAuthError
-from tools.tool_search import (
+from tools.deferral import (
     CONNECTOR_BATCH_SENTINEL,
     ToolSearchConfig,
     assemble_tool_defs,
@@ -21,7 +21,7 @@ from tools.tool_search import (
     dispatch_tool_search,
     resolve_underlying_call,
 )
-from tools.tool_search_validation import normalize_tool_call_entries
+from tools.deferral import normalize_tool_call_entries
 
 
 def _tool_search_description(tool_defs):
@@ -84,7 +84,7 @@ def test_resolve_multi_local_batch_echoes_first_entry_as_the_retry_shape():
     # The correction restates the valid single-entry shape with the caller's OWN first
     # entry (a 9B model re-sent the identical two-entry array when told only the rule).
    # Use real deferrable tool names so they pass the deferrability check.
-    from tools.tool_search import LOCAL_BATCH_SENTINEL
+    from tools.deferral import LOCAL_BATCH_SENTINEL
     first = {"name": "mcp__test__local_a", "arguments": {"query": "alpha", "limit": 20}}
     name, args, err = resolve_underlying_call({"calls": [first, {"name": "mcp__test__local_b", "arguments": {}}]})
     # These fake names are not deferrable, so they should fail with not_deferrable_error
@@ -135,6 +135,24 @@ def test_normalize_parses_string_envelope_single_dict():
     )
     assert err is None
     assert entries == [{"name": "session_search", "arguments": {"query": "x"}}]
+
+
+@pytest.mark.parametrize("parse_site", ["calls_envelope", "entry_arguments"])
+def test_normalize_accepts_literal_newlines_inside_string_values(parse_site):
+    """#119640: models leave raw newlines inside long values of a stringified envelope or
+    per-entry arguments string; strict JSON rejects them as control characters."""
+    arguments = {"title": "Notes", "content": "line one\nline two\nline three"}
+    if parse_site == "calls_envelope":
+        raw = json.dumps([{"name": "add_doc", "arguments": arguments}]).replace("\\n", "\n")
+        payload = {"calls": raw}
+    else:
+        raw = json.dumps(arguments).replace("\\n", "\n")
+        payload = {"calls": [{"name": "add_doc", "arguments": raw}]}
+    with pytest.raises(json.JSONDecodeError):
+        json.loads(raw)
+    entries, err = normalize_tool_call_entries(payload)
+    assert err is None
+    assert entries == [{"name": "add_doc", "arguments": arguments}]
 
 
 @pytest.mark.parametrize(
@@ -344,9 +362,7 @@ def test_search_limit_caps_the_group_across_both_legs_and_counts_total():
     matches = out["results"][0]["matches"]
     assert len(matches) == 3  # limit is the per-query cap across BOTH legs
     assert all(m.startswith("connectors__") for m in matches)
-    # total_available counts returned remote tools on top of the local catalog
-    # (empty here: the fake def is not registry-backed in this test env).
-    assert out["total_available"] == 3
+    assert out["total_available"] == len(matches)
 
 
 def test_search_drops_remote_group_with_mismatched_use_case_echo():
@@ -519,9 +535,9 @@ def _connectors_on(monkeypatch, client_factory):
 
 
 def _tool_call(calls):
-    import model_tools
+    from tools import calls as call_path
 
-    return json.loads(model_tools.handle_function_call(
+    return json.loads(call_path.handle_function_call(
         "tool_call", {"calls": calls}, enabled_toolsets=["connections"], session_id="bridge-session",
         skip_pre_tool_call_hook=True, skip_tool_request_middleware=True,
         skip_tool_execution_middleware=True))

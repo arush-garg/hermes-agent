@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tools.voice_mode import AudioRecorder
+from speech.voice.mode import AudioRecorder
 
 
 class _Frame:
@@ -32,9 +32,9 @@ class _FakeNp:
 def fake_sd(monkeypatch, tmp_path):
     sd = MagicMock()
     sd.query_devices.return_value = {"default_samplerate": 16000}
-    monkeypatch.setattr("tools.voice_mode._import_audio", lambda: (sd, _FakeNp()))
-    monkeypatch.setattr("tools.voice_mode._TEMP_DIR", str(tmp_path))
-    monkeypatch.setattr("tools.voice_mode._select_input_device", lambda: 2)
+    monkeypatch.setattr("speech.voice.mode._import_audio", lambda: (sd, _FakeNp()))
+    monkeypatch.setattr("speech.voice.mode._TEMP_DIR", str(tmp_path))
+    monkeypatch.setattr("speech.voice.mode._select_input_device", lambda: 2)
     monkeypatch.setattr(AudioRecorder, "_open_live_session", lambda self, rate: None)
     return sd
 
