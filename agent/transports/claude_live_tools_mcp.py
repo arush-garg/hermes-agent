@@ -212,10 +212,17 @@ class LiveToolsMCPServer:
         from starlette.routing import Mount
 
         self._tool_defs = self._load_tool_defs()
-        server: Any = Server("hermes-live-tools")
+        # mcp>=2 removed the ``@server.list_tools()`` / ``@server.call_tool()``
+        # decorators: handlers are constructor args and return the full result
+        # objects (``ListToolsResult`` / ``CallToolResult``). mcp 1.x still uses
+        # the decorators and bare lists. Support both — the decorator path is
+        # why a subagent on ``provider: claude-cli`` used to die with
+        # "'Server' object has no attribute 'list_tools'".
+        result_handlers = not (
+            hasattr(Server, "list_tools") and hasattr(Server, "call_tool")
+        )
 
-        @server.list_tools()
-        async def _list_tools() -> list[Any]:
+        def _tool_list() -> list[Any]:
             tools = []
             for name, fn in self._tool_defs.items():
                 schema = fn.get("parameters") or {"type": "object", "properties": {}}
@@ -223,21 +230,49 @@ class LiveToolsMCPServer:
                     types.Tool(
                         name=name,
                         description=(fn.get("description") or f"Hermes {name} tool")[:1024],
-                        inputSchema=schema,
+                        input_schema=schema,
                     )
                 )
             return tools
 
-        @server.call_tool()
-        async def _call_tool(name: str, arguments: dict[str, Any]) -> list[Any]:
-            import anyio
-
-            result = await anyio.to_thread.run_sync(
-                lambda: self._dispatch_tool(name, arguments)
-            )
+        def _tool_content(name: str, arguments: Any) -> list[Any]:
+            result = self._dispatch_tool(name, arguments or {})
             if not isinstance(result, str):
                 result = json.dumps(result, ensure_ascii=False, default=str)
             return [types.TextContent(type="text", text=result)]
+
+        async def _list_tools(*_args: Any) -> Any:
+            import anyio
+
+            tools = await anyio.to_thread.run_sync(_tool_list)
+            return types.ListToolsResult(tools=tools) if result_handlers else tools
+
+        async def _call_tool(*args: Any) -> Any:
+            import anyio
+
+            # mcp>=2 passes (ctx, CallToolRequestParams); mcp 1.x passes
+            # (name, arguments).
+            if len(args) >= 2 and hasattr(args[1], "name"):
+                name = args[1].name
+                arguments = getattr(args[1], "arguments", None)
+            else:
+                name = args[0] if args else ""
+                arguments = args[1] if len(args) > 1 else None
+            content = await anyio.to_thread.run_sync(
+                lambda: _tool_content(name, arguments)
+            )
+            return types.CallToolResult(content=content) if result_handlers else content
+
+        if result_handlers:
+            server: Any = Server(
+                "hermes-live-tools",
+                on_list_tools=_list_tools,
+                on_call_tool=_call_tool,
+            )
+        else:
+            server = Server("hermes-live-tools")
+            server.list_tools()(_list_tools)
+            server.call_tool()(_call_tool)
 
         session_manager = StreamableHTTPSessionManager(
             app=server,

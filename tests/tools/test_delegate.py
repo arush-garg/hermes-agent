@@ -1794,6 +1794,63 @@ class TestDispatchDelegateTask(unittest.TestCase):
         self.assertNotIn("acp_command", captured["tasks"][0])
         self.assertNotIn("acp_args", captured["tasks"][0])
 
+    def test_legacy_flat_task_fields_are_forwarded(self):
+        """A flat legacy call (goal + option/provider/model/cwd) keeps its routing fields."""
+        import run_agent
+
+        captured = {}
+
+        def fake_delegate_task(**kwargs):
+            captured.update(kwargs)
+            return "{}"
+
+        parent = _make_mock_parent(depth=0)
+        with patch("tools.delegate_tool.delegate_task", fake_delegate_task):
+            run_agent.AIAgent._dispatch_delegate_task(
+                parent,
+                {
+                    "goal": "test",
+                    "context": "ctx",
+                    "cwd": "/tmp",
+                    "option": "nvidia",
+                    "provider": "nvidia",
+                    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                    "acp_command": "claude",
+                },
+            )
+
+        self.assertEqual(captured["legacy_fields"], {
+            "cwd": "/tmp",
+            "option": "nvidia",
+            "provider": "nvidia",
+            "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        })
+
+    def test_legacy_flat_fields_reach_normalized_task(self):
+        from tools.delegate_tool_tasks import _normalize_task_list
+
+        task_list, err = _normalize_task_list(
+            "test", "ctx", None, None, "", 10,
+            legacy_fields={"option": "deep", "provider": "anthropic", "model": "claude-opus-5-5", "cwd": "/tmp"},
+        )
+        self.assertIsNone(err)
+        self.assertEqual(task_list[0]["goal"], "test")
+        self.assertEqual(task_list[0]["option"], "deep")
+        self.assertEqual(task_list[0]["provider"], "anthropic")
+        self.assertEqual(task_list[0]["model"], "claude-opus-5-5")
+        self.assertEqual(task_list[0]["cwd"], "/tmp")
+
+    def test_legacy_fields_do_not_touch_batch_tasks(self):
+        from tools.delegate_tool_tasks import _normalize_task_list
+
+        task_list, err = _normalize_task_list(
+            None, None, [{"goal": "batch task", "option": "deep"}], None, "", 10,
+            legacy_fields={"option": "nvidia"},
+        )
+        self.assertIsNone(err)
+        self.assertEqual(task_list[0]["option"], "deep")
+        self.assertNotIn("cwd", task_list[0])
+
 
 
 class TestConcurrencyDefaults(unittest.TestCase):

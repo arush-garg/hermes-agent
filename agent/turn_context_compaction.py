@@ -237,7 +237,10 @@ def _preflight_compression(
 
     agent._turn_received_provider_response = False
     agent._turn_preflight_display_snapshot = None
+    _oauth_recovery = getattr(agent, "_oauth_recovery_preflight_pending", False) is True
     if not agent.compression_enabled:
+        if _oauth_recovery:
+            agent._oauth_recovery_preflight_pending = False
         _rearm_uncompressed_overflow_warn(agent, out.messages, out.active_system_prompt)
         return
     _compressor = agent.context_compressor
@@ -246,7 +249,15 @@ def _preflight_compression(
     _lift = getattr(_compressor, "lift_structural_backoff_if_grown", None)
     if callable(_lift):
         _lift(len(out.messages))
-    if _tc._review_fork_first_request_pending(agent) or not _tc._should_run_preflight_estimate(
+    if _tc._review_fork_first_request_pending(agent):
+        return
+    if _oauth_recovery:
+        if len(out.messages) <= 1:
+            agent._oauth_recovery_preflight_pending = False
+            _rearm_uncompressed_overflow_warn(agent, out.messages, out.active_system_prompt)
+            return
+        agent._oauth_recovery_preflight_pending = False
+    elif not _tc._should_run_preflight_estimate(
         out.messages, _compressor.protect_first_n, _compressor.protect_last_n,
         _compressor.threshold_tokens,
     ):
@@ -265,9 +276,11 @@ def _preflight_compression(
         if isinstance(_snapshot_val, int) and not isinstance(_snapshot_val, bool):
             agent._turn_preflight_display_snapshot = _snapshot_val
     # An anchored figure is real usage + delta: never deferred.
-    _preflight_deferred = not getattr(agent, "_request_pressure_anchored", False) and getattr(
-        _compressor, "should_defer_preflight_to_real_usage", lambda _tokens: False
-    )(_preflight_tokens)
+    _preflight_deferred = False if _oauth_recovery else (
+        not getattr(agent, "_request_pressure_anchored", False) and getattr(
+            _compressor, "should_defer_preflight_to_real_usage", lambda _tokens: False
+        )(_preflight_tokens)
+    )
     _codex_native_auto = _codex_native_auto_compaction(agent)
 
     if not _preflight_deferred:
@@ -283,7 +296,22 @@ def _preflight_compression(
 
     _should_compress_now = False
     _compress_block_reason = None
-    if _preflight_deferred:
+    if _oauth_recovery:
+        if _codex_native_auto:
+            logger.info(
+                "Skipping OAuth recovery preflight compression for codex app-server "
+                "(mode=%s); Hermes will not start thread compaction here.",
+                getattr(agent, "codex_app_server_auto_compaction", "native"),
+            )
+        else:
+            _should_compress_now = True
+            logger.info(
+                "OAuth recovery preflight compression forced: ~%s tokens "
+                "(model %s, ctx %s, threshold %s)",
+                f"{_preflight_tokens:,}", agent.model, f"{_compressor.context_length:,}",
+                f"{_compressor.threshold_tokens:,}",
+            )
+    elif _preflight_deferred:
         logger.info(
             "Skipping preflight compression: rough estimate ~%s >= %s is not anchored on "
             "real usage (last real provider prompt %s); deferring to the next response",
@@ -311,7 +339,7 @@ def _preflight_compression(
         _should_compress_now = _compressor.should_compress(_preflight_tokens)
         if not _should_compress_now:
             _compress_block_reason = _blocked_compress_reason(_compressor, _preflight_tokens)
-    if _should_compress_now:
+    if _should_compress_now and not _oauth_recovery:
         # Managed local runtime: growing the window beats compressing (ladder order;
         # same seam as _maybe_grow_local_window in the loop).
         try:
@@ -325,7 +353,8 @@ def _preflight_compression(
             _should_compress_now = _compressor.should_compress(_preflight_tokens)
     if _should_compress_now:
         _run_preflight_passes(
-            agent, out, _compressor, _preflight_tokens, system_message, effective_task_id
+            agent, out, _compressor, _preflight_tokens, system_message, effective_task_id,
+            force=_oauth_recovery,
         )
     elif _compress_block_reason:
         # Over threshold but compression blocked: surface a deduped warning so the
@@ -351,21 +380,29 @@ def _preflight_compression(
 
 def _run_preflight_passes(
     agent: Any, out: CompactionOutcome, _compressor: Any, _preflight_tokens: int,
-    system_message: Optional[str], effective_task_id: str,
+    system_message: Optional[str], effective_task_id: str, *, force: bool = False,
 ) -> None:
     """Threshold-triggered preflight passes (honor ``compression.max_attempts`` like
-    the loop's sites, default 3)."""
+    the loop's sites, default 3). ``force`` runs the pass below threshold for OAuth recovery."""
     from agent import turn_context as _tc
 
     out.compressed = True
     # Compression is actually running — reset the dedup so a future blocked turn can
     # warn again.
     _clear_overflow_warn(agent)
-    logger.info(
-        "Preflight compression: ~%s tokens >= %s threshold (model %s, ctx %s)",
-        f"{_preflight_tokens:,}", f"{_compressor.threshold_tokens:,}", agent.model,
-        f"{_compressor.context_length:,}",
-    )
+    if force:
+        logger.info(
+            "OAuth recovery preflight compression: ~%s tokens below %s threshold "
+            "(model %s, ctx %s)",
+            f"{_preflight_tokens:,}", f"{_compressor.threshold_tokens:,}", agent.model,
+            f"{_compressor.context_length:,}",
+        )
+    else:
+        logger.info(
+            "Preflight compression: ~%s tokens >= %s threshold (model %s, ctx %s)",
+            f"{_preflight_tokens:,}", f"{_compressor.threshold_tokens:,}", agent.model,
+            f"{_compressor.context_length:,}",
+        )
     _preflight_status = automatic_compaction_status_message(
         _compressor,
         phase="preflight",
@@ -384,9 +421,14 @@ def _run_preflight_passes(
         _preflight_input = out.messages
         _orig_len = len(_preflight_input)
         _orig_tokens = _preflight_tokens
+        _compress_kwargs: dict[str, Any] = {
+            "task_id": effective_task_id, "trigger": "turn_start_threshold",
+        }
+        if force:
+            _compress_kwargs["force"] = True
         out.messages, out.active_system_prompt = agent._compress_context(
             _preflight_input, system_message, approx_tokens=_preflight_tokens,
-            task_id=effective_task_id, trigger="turn_start_threshold",
+            **_compress_kwargs,
         )
         if out.messages is _preflight_input and compression_skipped_due_to_lock(agent):
             # Lock-skip: another path holds the lock, so this is a DEFER, not proof of
@@ -411,7 +453,10 @@ def _run_preflight_passes(
         ):
             _tc._fail_closed_after_preflight_timeout(agent, _preflight_tokens)
             _tc._fail_closed_on_insufficient_progress(agent, _preflight_tokens)
-            out.blocked = True
+            if force and out.messages is _preflight_input:
+                out.compressed = False
+            if not force:
+                out.blocked = True
             break  # Cannot compress further: neither rows nor tokens moved
         out.conversation_history = conversation_history_after_compression(
             agent, out.messages, out.conversation_history

@@ -1357,6 +1357,8 @@ def build_turn_context(
         conversation_history=conversation_history, blocks=_blocks,
     )
     plugin_block_message = _blocks[0] if _blocks else ""  # first veto wins
+    if plugin_block_message and getattr(agent, "_oauth_recovery_preflight_pending", False) is True:
+        agent._oauth_recovery_preflight_pending = False
     compaction = CompactionOutcome(
         messages=messages, active_system_prompt=active_system_prompt,
         conversation_history=conversation_history, current_turn_user_idx=current_turn_user_idx,

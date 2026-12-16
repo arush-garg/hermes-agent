@@ -82,6 +82,9 @@ def run_preflight_compression(
             max_compression_attempts,
         )
 
+    _oauth_recovery = getattr(agent, "_oauth_recovery_preflight_pending", False) is True
+    if _oauth_recovery:
+        agent._oauth_recovery_preflight_pending = False
     _eligible = (
         agent.compression_enabled
         and len(v.messages) > 1
@@ -97,20 +100,27 @@ def run_preflight_compression(
     if (
         _eligible
         and not _review_fork_first_request_pending(agent)
-        and (not v._preflight_compression_blocked or provider_overflow_preflight)
-        and (not defer_preflight(request_pressure_tokens) or provider_overflow_preflight)
-        and not _compression_cooldown
-        and compressor.should_compress(request_pressure_tokens)
+        and (
+            _oauth_recovery
+            or (
+                (not v._preflight_compression_blocked or provider_overflow_preflight)
+                and (not defer_preflight(request_pressure_tokens) or provider_overflow_preflight)
+                and not _compression_cooldown
+                and compressor.should_compress(request_pressure_tokens)
+            )
+        )
     ):
         # Managed local runtime: grow the context window before compressing (last
-        # resort). Only for a llamacpp provider at the supervised base_url.
-        _grown_window = _maybe_grow_local_window(agent, compressor, request_pressure_tokens)
-        if _grown_window:
-            # Bigger window granted: recalibrate and skip compression this pass. Never
-            # reached the provider — refund like the compression path does.
-            _apply_grown_window(agent, compressor, _grown_window)
-            v.api_call_count = _refund_api_call(agent, v.api_call_count)
-            return _done("continue")
+        # resort). Only for a llamacpp provider at the supervised base_url. OAuth
+        # recovery is always remote and must force the compression pass.
+        if not _oauth_recovery:
+            _grown_window = _maybe_grow_local_window(agent, compressor, request_pressure_tokens)
+            if _grown_window:
+                # Bigger window granted: recalibrate and skip compression this pass. Never
+                # reached the provider — refund like the compression path does.
+                _apply_grown_window(agent, compressor, _grown_window)
+                v.api_call_count = _refund_api_call(agent, v.api_call_count)
+                return _done("continue")
         if moa_prepared_request is not None:
             v.pending_moa_prepared_request = moa_prepared_request
         v.compression_attempts += 1
@@ -119,15 +129,26 @@ def run_preflight_compression(
         _clear_overflow_warn(agent)
         _threshold = int(getattr(compressor, "threshold_tokens", 0) or 0)
         _context_length = int(getattr(compressor, "context_length", 0) or 0)
-        logger.info(
-            "Pre-API compression: ~%s request tokens >= %s threshold "
-            "(context=%s, attempt=%s/%s)",
-            f"{request_pressure_tokens:,}",
-            f"{_threshold:,}",
-            f"{_context_length:,}" if getattr(compressor, "context_length", 0) else "unknown",
-            v.compression_attempts,
-            max_compression_attempts,
-        )
+        if _oauth_recovery:
+            logger.info(
+                "Pre-API OAuth recovery compression forced: ~%s request tokens "
+                "(context=%s, threshold=%s, attempt=%s/%s)",
+                f"{request_pressure_tokens:,}",
+                f"{_context_length:,}" if getattr(compressor, "context_length", 0) else "unknown",
+                f"{_threshold:,}",
+                v.compression_attempts,
+                max_compression_attempts,
+            )
+        else:
+            logger.info(
+                "Pre-API compression: ~%s request tokens >= %s threshold "
+                "(context=%s, attempt=%s/%s)",
+                f"{request_pressure_tokens:,}",
+                f"{_threshold:,}",
+                f"{_context_length:,}" if getattr(compressor, "context_length", 0) else "unknown",
+                v.compression_attempts,
+                max_compression_attempts,
+            )
         _pre_api_status = automatic_compaction_status_message(
             compressor,
             phase="pre_api",
@@ -145,9 +166,12 @@ def run_preflight_compression(
             agent._emit_status(_pre_api_status)
         v._last_preflight_pressure = request_pressure_tokens
         _pre_api_input = v.messages
+        _compress_kwargs: dict[str, Any] = {"task_id": effective_task_id, "trigger": "pre_api"}
+        if _oauth_recovery:
+            _compress_kwargs["force"] = True
         v.messages, v.active_system_prompt = agent._compress_context(
             v.messages, system_message, approx_tokens=request_pressure_tokens,
-            task_id=effective_task_id, trigger="pre_api",
+            **_compress_kwargs,
         )
         if context_compression_timed_out(agent):
             # Progress-aware timeout: never reached the provider — refund the

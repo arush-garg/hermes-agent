@@ -368,6 +368,20 @@ def _resume_after_pause(
         retry_state.primary_recovery_attempted = False
         retry_state.restart_with_rebuilt_messages = True
         return PauseVerdict("break", restart_with_rebuilt_messages=True)
+
+    # After a VPN / network change, keepalive connections in the shared httpx
+    # pool may be bound to the old interface. A raw TCP probe can succeed while
+    # the pool still hands out dead connections, so every resume from a short
+    # outage rebuilds the primary client to give the resumed call a fresh pool.
+    # The long-outage ("break") path above already triggers a preflight rebuild.
+    try:
+        agent._replace_primary_openai_client(reason="connectivity_resume")
+    except Exception:
+        logger.debug(
+            "Connectivity resume: primary client rebuild failed; "
+            "retrying with existing client",
+            exc_info=True,
+        )
     return PauseVerdict("continue")
 
 

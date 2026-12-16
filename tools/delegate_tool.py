@@ -671,6 +671,7 @@ def delegate_task(
     output_schema: Optional[dict[str, Any]] = None, images: Optional[list[str]] = None, action: Optional[str] = None,
     subagent_id: Optional[str] = None, message: Optional[str] = None, parent_agent=None,
     credentials_cfg: Optional[dict[str, Any]] = None,
+    legacy_fields: Optional[dict[str, Any]] = None,
 ) -> str:
     """Spawn child agents (single ``goal`` or ``tasks=[...]`` batch) or control running ones. ``action``
     list/steer/stop run synchronously and bypass the pause gate, depth limit and async dispatch. ``role`` is legacy
@@ -716,7 +717,9 @@ def delegate_task(
             max_iterations, default_max_iter,
         )
     max_children = _get_max_concurrent_children()
-    task_list, err = _normalize_task_list(goal, context, tasks, output_schema, top_role, max_children)
+    task_list, err = _normalize_task_list(
+        goal, context, tasks, output_schema, top_role, max_children, legacy_fields=legacy_fields,
+    )
     if not err:
         task_schemas, err = _coerce_task_schemas(task_list, output_schema)
     if not err:
@@ -1059,6 +1062,21 @@ def _model_background_value(args: dict, parent_agent=None) -> bool:
 
 _MODEL_HIDDEN_TASK_FIELDS = {"acp_command", "acp_args"}
 
+_TOP_LEVEL_DELEGATE_FIELDS = frozenset({
+    "goal", "context", "tasks", "max_iterations", "role", "background",
+    "output_schema", "images", "action", "subagent_id", "message",
+})
+
+def _legacy_task_fields(args: Any) -> dict[str, Any]:
+    """Per-task fields a model passed at top level beside legacy `goal` (option/provider/model/cwd/...).
+    Excludes control fields and trusted-config-only hidden fields."""
+    if not isinstance(args, dict):
+        return {}
+    return {
+        k: v for k, v in args.items()
+        if k not in _TOP_LEVEL_DELEGATE_FIELDS and k not in _MODEL_HIDDEN_TASK_FIELDS and v is not None
+    }
+
 def _strip_model_hidden_task_fields(tasks: Any) -> Any:
     """Drop trusted-config-only task fields from model-supplied tasks (same list object back when nothing changed)."""
     if not isinstance(tasks, list) or not any(isinstance(t, dict) and _MODEL_HIDDEN_TASK_FIELDS & t.keys() for t in tasks):
@@ -1075,7 +1093,7 @@ registry.register(
         max_iterations=args.get("max_iterations"), role=args.get("role"),
         background=_model_background_value(args, kw.get("parent_agent")), output_schema=args.get("output_schema"),
         images=args.get("images"), action=args.get("action"), subagent_id=args.get("subagent_id"), message=args.get("message"),
-        parent_agent=kw.get("parent_agent"),
+        parent_agent=kw.get("parent_agent"), legacy_fields=_legacy_task_fields(args),
     ),
     check_fn=check_delegate_requirements,
     emoji="🔀",

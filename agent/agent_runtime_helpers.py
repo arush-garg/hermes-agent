@@ -1364,9 +1364,66 @@ def _primary_quota_reopened_early(agent, primary_provider, primary_model, matche
         return False
 
 
+def route_uses_oauth(agent) -> bool:
+    """Whether the route's active credential is OAuth (token/subscription) rather than an API key.
+
+    Used by primary recovery: OAuth providers are token-billed and pay for a cold prompt-cache
+    rewrite, so recovering to one forces preflight compression. API-key routes (e.g. Nvidia) are
+    request-billed and keep the normal threshold behavior.
+    """
+    if getattr(agent, "_is_anthropic_oauth", False) is True:
+        return True
+    pool = getattr(agent, "_credential_pool", None)
+    if pool is not None:
+        entry = None
+        try:
+            entries = pool.entries()
+            if not isinstance(entries, list):
+                entries = []
+            entry_id = getattr(agent, "_credential_pool_entry_id", None)
+            if isinstance(entry_id, str) and entry_id:
+                entry = next((e for e in entries if getattr(e, "id", None) == entry_id), None)
+            if entry is None:
+                try:
+                    entry_id = pool.entry_id_for_api_key(getattr(agent, "api_key", None))
+                except Exception:
+                    entry_id = None
+                if isinstance(entry_id, str) and entry_id:
+                    entry = next((e for e in entries if getattr(e, "id", None) == entry_id), None)
+        except Exception:
+            entry = None
+        if entry is not None:
+            auth_type = getattr(entry, "auth_type", None)
+            if isinstance(auth_type, str) and auth_type.strip():
+                return auth_type.strip().lower().startswith("oauth")
+            return False
+    provider = str(getattr(agent, "provider", "") or "").strip()
+    if not provider:
+        return False
+    try:
+        from hermes_cli.providers import get_provider
+        pdef = get_provider(provider, allow_network=False)
+        auth_type = str(getattr(pdef, "auth_type", "") or "").strip().lower() if pdef is not None else ""
+        if auth_type.startswith("oauth"):
+            return True
+        if pdef is not None and auth_type:
+            return False
+    except Exception:
+        logger.debug("route_uses_oauth: provider lookup failed for %s", provider, exc_info=True)
+    try:
+        from providers import get_provider_profile
+        profile = get_provider_profile(provider)
+        auth_type = str(getattr(profile, "auth_type", "") or "").strip().lower() if profile is not None else ""
+        return auth_type.startswith("oauth")
+    except Exception:
+        return False
+
+
 def restore_primary_runtime(agent) -> bool:
     """Restore the primary runtime at the start of a new turn so fallback stays turn-scoped
     (long-lived CLI agents and the gateway's cached agents)."""
+    # Only a completed restore to an OAuth primary arms the forced recovery compression pass.
+    agent._oauth_recovery_preflight_pending = False
     # /keep <prompt> (fork feature): stay on the current model for this one turn instead of restoring the
     # primary, which would force a context resend. Consumed here so the next turn restores normally.
     if getattr(agent, "_keep_on_fallback_this_turn", False) is True:  # `is True`: MagicMock agents are truthy
@@ -1426,6 +1483,12 @@ def restore_primary_runtime(agent) -> bool:
         reinstall_primary_runtime(
             agent, rt, primary_provider, primary_model, _matches_primary, _load_primary_pool, prefetched_pool, prefetched,
         )
+        try:
+            agent._oauth_recovery_preflight_pending = bool(
+                provider_fallback_active and route_uses_oauth(agent)
+            )
+        except Exception:
+            agent._oauth_recovery_preflight_pending = False
         logger.info("Primary runtime restored for new turn: %s (%s)", agent.model, agent.provider)
         agent._provider_fallback_active = False
         agent._provider_fallback_route = None

@@ -31,6 +31,13 @@ from agent.runtime_cwd import resolve_agent_cwd, resolve_context_cwd
 from hermes_constants import get_default_hermes_root, get_hermes_home
 from utils import is_truthy_value
 
+# Import account usage for subscription info injection
+try:
+    from agent.account_usage import fetch_account_usage, AccountUsageSnapshot
+except ImportError:
+    fetch_account_usage = None
+    AccountUsageSnapshot = None
+
 logger = logging.getLogger(__name__)
 _PLUGIN_SECTION_FRAME_RE = re.compile(
     r"^## Plugin Context: (?P<id>[a-z0-9][a-z0-9._-]{0,127})\n<!-- hermes-plugin-section-chars:(?P<chars>[0-9]{1,4}) -->\n\n",
@@ -505,6 +512,99 @@ def _zone_bits(now: Any, tz: Any) -> list[str]:
     return bits
 
 
+def _subscription_usage_part(agent: Any) -> Optional[str]:
+    """Fetch and format current subscription usage for configured providers.
+    Returns None if no providers have credentials or fetching fails.
+    Runs once at session start; failures are silent (fail-open)."""
+    if fetch_account_usage is None:
+        return None
+    
+    # Check if we've already fetched for this session
+    if getattr(agent, "_subscription_usage_fetched", False):
+        return getattr(agent, "_subscription_usage_prompt", None)
+    
+    agent._subscription_usage_fetched = True
+    
+    # Known providers that support usage fetching
+    known_providers = ["anthropic", "openai-codex", "openrouter"]
+    usage_lines = []
+    
+    for provider in known_providers:
+        try:
+            # Try to get credentials from the agent's current config
+            base_url = getattr(agent, "base_url", None)
+            api_key = getattr(agent, "_api_key", None) or getattr(agent, "api_key", None)
+            
+            # For the primary provider, use the agent's credentials
+            if provider == getattr(agent, "provider", "").lower():
+                pass  # use agent's base_url and api_key
+            else:
+                # For other providers, we'd need to look up their specific credentials
+                # For now, skip if not the primary provider to avoid extra API calls
+                continue
+            
+            snapshot = fetch_account_usage(
+                provider, 
+                base_url=base_url, 
+                api_key=api_key, 
+                read_only=True
+            )
+            
+            if snapshot and snapshot.available:
+                lines = _format_usage_snapshot(snapshot)
+                if lines:
+                    usage_lines.extend(lines)
+        except Exception:
+            # Fail silently - don't break prompt assembly
+            pass
+    
+    if not usage_lines:
+        agent._subscription_usage_prompt = None
+        return None
+    
+    prompt = "Subscription Usage (for subagent routing):\n" + "\n".join(usage_lines)
+    agent._subscription_usage_prompt = prompt
+    return prompt
+
+
+def _format_usage_snapshot(snapshot: "AccountUsageSnapshot") -> list[str]:
+    """Format a usage snapshot into concise lines for the prompt."""
+    lines = []
+    
+    # Provider header
+    provider_display = {
+        "anthropic": "Claude (Anthropic)",
+        "openai-codex": "Codex (OpenAI)",
+        "openrouter": "OpenRouter",
+    }.get(snapshot.provider, snapshot.provider)
+    
+    lines.append(f"  {provider_display}:")
+    
+    if snapshot.plan:
+        lines.append(f"    Plan: {snapshot.plan}")
+    
+    # Usage windows
+    for window in snapshot.windows:
+        if window.used_percent is not None:
+            pct = window.used_percent
+            scope = "account" if window.scope == "account" else "model"
+            label = window.label
+            reset_info = ""
+            if window.reset_at:
+                from hermes_time import safe_strftime
+                reset_info = f" (resets {safe_strftime(window.reset_at, '%b %d %H:%M')})"
+            lines.append(f"    {label} ({scope}): {pct:.0f}% used{reset_info}")
+        elif window.detail:
+            lines.append(f"    {window.label}: {window.detail}")
+    
+    # Details
+    for detail in snapshot.details:
+        if detail and not detail.startswith("Top up"):
+            lines.append(f"    {detail}")
+    
+    return lines
+
+
 def _timestamp_line(agent: Any) -> str:
     """Date-only so the prompt is byte-stable for the day; zone + offset so
     tools needn't guess EST vs EDT. Long-lived sessions get an "as of" line on
@@ -825,6 +925,9 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
     # The profile line names this home's path, so it rides in the volatile tier: the stable
     # prefix then stays byte-identical across every profile (and home) on the host.
     volatile_parts.append(_active_profile_line(agent))
+    # Subscription usage for subagent routing (injected once at session start)
+    if (subscription_usage := _subscription_usage_part(agent)) is not None:
+        volatile_parts.append(subscription_usage)
     volatile_parts.append(_timestamp_line(agent))
     # Keep the renderer-owned runtime anchor after all user/plugin prose so quoted
     # host examples cannot shadow it during persisted-prompt validation.
@@ -861,6 +964,9 @@ def invalidate_system_prompt(agent: Any) -> None:
     """
     agent._cached_system_prompt = None
     agent._cached_system_prompt_static = None
+    # Clear subscription usage cache so it refetches on next rebuild
+    agent._subscription_usage_fetched = False
+    agent._subscription_usage_prompt = None
     if hasattr(agent, "_plugin_system_prompt_sections_snapshot"):
         agent._plugin_system_prompt_sections_previous = agent._plugin_system_prompt_sections_snapshot
         del agent._plugin_system_prompt_sections_snapshot
