@@ -182,6 +182,26 @@ def run_tool_round(
     maybe_prepare(agent, messages, origin="tool-batch")
 
     agent._execute_tool_calls(assistant_message, messages, effective_task_id, api_call_count)
+    # Observe each just-executed tool result so identical-call streaks and cycles
+    # trigger a guardrail halt that degenerate recovery can break (see
+    # agent/turn_degenerate_recovery.py). before_call only steers on successful replays;
+    # observe_call produces the halt.
+    if assistant_message.tool_calls and getattr(agent, "_tool_guardrails", None) is not None:
+        _before = len(messages)
+        _tool_calls = list(assistant_message.tool_calls)
+        _new_tool_rows = [
+            m for m in messages[_before:]
+            if isinstance(m, dict) and m.get("role") == "tool"
+        ]
+        for tc, row in zip(_tool_calls, _new_tool_rows):
+            _result = row.get("content", "") if isinstance(row, dict) else ""
+            agent._tool_guardrails.observe_call(
+                tc.function.name, tc.function.arguments, _result,
+                tool_call_id=getattr(tc, "id", "") or "",
+            )
+        _halt = agent._tool_guardrails.halt_decision
+        if _halt is not None and agent._tool_guardrail_halt_decision is None:
+            agent._tool_guardrail_halt_decision = _halt
     from hermes_cli.observability.shared_metrics_harness import finish_tool_round
 
     finish_tool_round(agent)

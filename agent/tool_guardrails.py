@@ -288,7 +288,24 @@ _DECISION_MESSAGES: dict[str, str] = {
     ),
     "idempotent_no_progress_warning": (
         "{tool_name} returned the same result {count} times. Use the result already provided "
-        "or change the query instead of repeating it unchanged."
+        "or change strategy."
+    ),
+    "repeated_exact_failure_block": (
+        "Blocked repeated {tool_name}: attempt {count} of the exact same call with identical "
+        "arguments keeps failing the same way. Stop retrying it unchanged."
+    ),
+    "idempotent_no_progress_block": (
+        "Blocked {tool_name}: it returned the same result {count} times with identical "
+        "arguments. Use the result already provided or change strategy."
+    ),
+    "identical_call_streak_halt": (
+        "Stopped {tool_name}: the same call with identical arguments returned the same result "
+        "{count} times in a row. Stop repeating it unchanged; use the result already provided or change strategy."
+    ),
+    "identical_cycle_halt": (
+        "Stopped {tool_name}: the same repeating cycle of tool calls (period {period}) with identical "
+        "arguments and identical results has run {count} times. Repeating the batch unchanged is not "
+        "progress; use the results already provided or change strategy."
     ),
     "identical_call_streak_steer": (
         "This is the {ordinal} consecutive identical call to {tool_name}: you have now made it {count} "
@@ -418,11 +435,11 @@ class ToolCallGuardrailController:
         exact_count = 0 if self._progress_since_failure.get(signature) else self._exact_failure_counts.get(signature, 0)
         if exact_count >= self.config.exact_failure_block_after:
             self._exact_failure_counts[signature] = exact_count + 1
-            return self._steer("repeated_exact_failure_steer", tool_name, exact_count + 1, signature)
+            return self._decide("block", "repeated_exact_failure_block", tool_name, exact_count + 1, signature)
         record = self._no_progress.get(signature) if self._is_idempotent(tool_name) else None
         if record is not None and record[1] >= self.config.no_progress_block_after:
             self._no_progress[signature] = (record[0], record[1] + 1)
-            return self._steer("idempotent_no_progress_steer", tool_name, record[1] + 1, signature)
+            return self._decide("block", "idempotent_no_progress_block", tool_name, record[1] + 1, signature)
         # Loop caps apply regardless of hard_stop_enabled.
         return self._check_loop_cap(tool_name, args, signature) or allow
 
@@ -566,6 +583,14 @@ class ToolCallGuardrailController:
             # legitimate waiting); every further repeat carries the steer with its rising count.
             if count >= self.config.no_progress_block_after:
                 steer = self._steer("identical_call_streak_steer", tool_name, count, signature, ordinal=_ordinal(count))
+            # With hard stops on, halt the turn at the same threshold so degenerate recovery
+            # can compact the context and send a heartbeat instead of burning the iteration budget.
+            if (
+                self.config.hard_stop_enabled
+                and count >= self.config.no_progress_block_after
+                and self._halt_decision is None
+            ):
+                self._decide("halt", "identical_call_streak_halt", tool_name, count, signature)
 
         # Batch-cycle detection (oh-my-pi#10521): a repeating multi-call cycle resets the
         # consecutive streak on every alternation, so check the call history for a period-p lap.
