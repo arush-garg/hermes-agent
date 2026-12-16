@@ -18,7 +18,8 @@ from tests.gateway.test_surface_admission import _authority
 async def test_keep_current_model_is_admitted_with_its_own_turn(tmp_path, monkeypatch):
     from gateway.session_cli_turn import cli_turn
     from gateway.session_controls import AuthorityConnection
-    from hermes_state_runtime import list_session_admissions
+    from gateway.session_authority import admission_row
+    from gateway.session_persistence import authority_persistence
 
     seen = []
 
@@ -39,7 +40,7 @@ async def test_keep_current_model_is_admitted_with_its_own_turn(tmp_path, monkey
         assert refused['error']['message'] == 'invalid_params', refused
     finally:
         await connection.close()
-    rows = {row['request_id']: row for row in list_session_admissions(authority.db, session_id='s', pending_only=False)}
+    rows = {row['request_id']: row for row in (admission_row(r) for r in authority_persistence(authority).admissions.list(session_id='s', pending_only=False))}
     assert rows['kept']['payload']['cli_turn_v1'] == {'keep_current_model': True}
     assert 'cli_turn_v1' not in rows['plain']['payload']
     assert 'bad' not in rows
@@ -62,7 +63,7 @@ async def test_owner_advertises_keep_current_model(tmp_path, monkeypatch):
         assert 'keep_current_model' in CANONICAL_METHODS['prompt.submit'].params.model_fields
     finally:
         await conn.close()
-        authority.db.close()
+        authority.persistence.close()
 
 
 class _Db:

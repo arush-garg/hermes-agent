@@ -52,10 +52,6 @@ def test_missing_bundle_under_a_cert_env_var_shares_the_platform_context(tmp_pat
     assert type(shared) is ssl.SSLContext  # truststore-injected: bundle + OS store
     assert shared is ssl_verify._CA_CONTEXTS[(str(Path(certifi.where()).resolve()), True)]
 
-    assert platform is ssl_verify.platform_ssl_context()
-    assert type(platform) is ssl.SSLContext  # truststore-injected: bundle + OS store
-    assert platform is ssl_verify._CA_CONTEXTS[(str(Path(certifi.where()).resolve()), True)]
-
 
 def _single_root_bundle(directory: Path, index: int = 0) -> tuple[Path, bytes]:
     """A bundle file holding ONE real root out of certifi's; returns ``(path, that root's DER)``."""

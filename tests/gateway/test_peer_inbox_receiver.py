@@ -34,7 +34,6 @@ async def _local_gateway(tmp_path, monkeypatch, config_yaml=None):
     from gateway.session_authority import initialize_session_authority
     from gateway.session_contract import SessionActor
     from gateway.session_local import create_local_session
-    from hermes_state import SessionDB
     from tools import peer_inbox
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
@@ -42,9 +41,8 @@ async def _local_gateway(tmp_path, monkeypatch, config_yaml=None):
     if config_yaml:
         (tmp_path / "config.yaml").write_text(config_yaml)
     runner = GatewayRunner(GatewayConfig(sessions_dir=tmp_path / "sessions"))
-    db = SessionDB(tmp_path / "state.db")
-    runner.session_store._db = runner._session_db = db
-    authority = await initialize_session_authority(runner, profile_id="default", instance_id="owner", db=db)
+    authority = await initialize_session_authority(runner, profile_id="default", instance_id="owner")
+    db = authority.persistence
     monkeypatch.setattr(runner, "_running", True, raising=False)
     viewer = SessionActor("test-owner", "default", frozenset(
         {"session:create", "session:submit", "session:read", "session:approve"}), "viewer")

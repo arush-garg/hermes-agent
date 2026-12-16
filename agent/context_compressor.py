@@ -2,6 +2,7 @@
 tail are protected (iterative summaries, token-budget tail, tool-output pruning first, scaled budgets)."""
 
 import contextlib
+import copy
 import contextvars
 import hashlib
 import json
@@ -4142,7 +4143,9 @@ Write only the summary body. Do not include any preamble or prefix."""
         metadata-flagged scaffolding this pair cannot see; use that one when the question is
         "is this a genuine inbound user message".
         """
-        return _turns._is_real_user_turn(message)
+        # Through the class pair, not ``_turns._is_real_user_turn``: this class's synthetic test also rejects
+        # runtime traffic (delegation/monitor notices, ``is_machine_user_text``) that session_rules can't see.
+        return cls._is_actionable_user_turn(message) and not cls._is_synthetic_compression_user_turn(message)
 
     @classmethod
     def _real_user_indices_desc(cls, messages: list[dict[str, Any]], head_end: int) -> list[int]:

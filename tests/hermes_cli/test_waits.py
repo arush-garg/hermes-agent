@@ -7,7 +7,8 @@ from unittest.mock import patch
 
 import pytest
 
-from hermes_cli import goals, heartbeat
+from hermes_cli import heartbeat
+from hermes_cli.goals import manager as goals
 from hermes_cli.cli_loops_mixin import CLILoopsMixin
 from hermes_cli.heartbeat import MIN_INTERVAL_SECONDS, parse_duration, parse_interval
 from hermes_cli.waits import WaitManager, load_waits, migrate_waits_to_session, run_wait_command

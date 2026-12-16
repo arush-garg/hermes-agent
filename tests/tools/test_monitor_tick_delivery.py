@@ -153,15 +153,13 @@ async def test_a_tick_wakes_an_idle_local_cli_session(tmp_path, monkeypatch):
     from gateway.session_context import clear_session_vars, set_session_vars
     from gateway.session_contract import SessionActor, Submission
     from gateway.session_local import create_local_session
-    from hermes_state import SessionDB
     from tools.registry import registry
     import tools.monitor_tool  # registers the tool
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     runner = GatewayRunner(GatewayConfig(sessions_dir=tmp_path / "sessions"))
-    db = SessionDB(tmp_path / "state.db")
-    runner.session_store._db = runner._session_db = db
-    authority = await initialize_session_authority(runner, profile_id="default", instance_id="owner", db=db)
+    authority = await initialize_session_authority(runner, profile_id="default", instance_id="owner")
+    db = authority.persistence
     monkeypatch.setattr(gateway_run, "_gateway_runner_ref", weakref.ref(runner))
     monkeypatch.setattr(runner, "_gateway_loop", asyncio.get_running_loop(), raising=False)
     monkeypatch.setattr(runner, "_running", True, raising=False)

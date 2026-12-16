@@ -70,7 +70,7 @@ def _admit_keep(keep):
     """``/keep <prompt>``: this admission runs on the model the session last ran (a fallback the
     primary would otherwise replace at turn start), not the restored primary."""
     if keep is not None and type(keep) is not bool:
-        raise RuntimeStoreError('invalid_params')
+        raise AuthorityRefusal('invalid_params')
     return {'keep_current_model': True} if keep else {}
 
 

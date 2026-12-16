@@ -77,7 +77,7 @@ def live_conversations(runner) -> list[Conversation]:
     from gateway.config import Platform
     out = []
     for authority in _authorities(runner):
-        home = Path(authority.db.db_path).parent
+        home = Path(authority.persistence.scope.profile_dir)
         closing = getattr(authority, "pending_closes", {}) or {}
         for sid, live in list(authority.sessions.items()):
             source = live.source
@@ -206,9 +206,10 @@ class GatewayPeerInboxReceiver:
         now = time.monotonic()
         if cached and now - cached[2] < _META_REFRESH_SECONDS:
             return cached[0], cached[1]
-        row = conv.authority.db.get_session(conv.session_id) or {}
-        title = str(row.get("title") or row.get("display_name") or "")
-        cwd = str(row.get("cwd") or "")
+        from persistence.core.identity import SessionId
+        row = conv.authority.persistence.sessions.get(SessionId(conv.session_id))
+        title = str((row.title or row.display_name or "") if row is not None else "")
+        cwd = str((row.cwd or "") if row is not None else "")
         self._meta[key] = (title, cwd, now)
         return title, cwd
 

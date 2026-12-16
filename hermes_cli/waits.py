@@ -76,7 +76,7 @@ def load_waits(session_id: str) -> WaitState:
     if db is None:
         return WaitState()
     try:
-        raw = db.get_meta(_META_PREFIX + session_id)
+        raw = db.state_meta.get(_META_PREFIX + session_id)
         return WaitState.from_json(raw) if raw else WaitState()
     except Exception as exc:
         logger.warning("WaitManager: could not load waits for %s: %s", session_id, exc)
@@ -92,7 +92,7 @@ def save_waits(session_id: str, state: WaitState) -> None:
         _warn_dropped_write("WaitManager", "wait", session_id)
         return
     try:
-        db.set_meta(_META_PREFIX + session_id, state.to_json())
+        db.state_meta.set(_META_PREFIX + session_id, state.to_json())
     except Exception as exc:
         logger.debug("WaitManager: set_meta failed: %s", exc)
 
@@ -100,7 +100,8 @@ def save_waits(session_id: str, state: WaitState) -> None:
 def store_has_pending_wait(db: Any) -> bool:
     """True when *db* holds a ``wait:*`` row with a pending wait — or one that cannot be parsed (unknown, so the
     caller keeps its full sweep). Read errors propagate, as in ``store_has_active_heartbeat``."""
-    for _key, raw in db.list_meta_prefix(_META_PREFIX):
+    for entry in db.state_meta.list_prefix(_META_PREFIX):
+        raw = entry.value
         try:
             if raw and WaitState.from_json(raw).waits:
                 return True

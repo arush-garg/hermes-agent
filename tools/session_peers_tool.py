@@ -101,20 +101,18 @@ def _lineage_root(session_id: str) -> str:
     db_path = _home() / "state.db"
     if not session_id or not db_path.is_file():
         return ""
-    from hermes_state import SessionDB
+    from persistence_assembly import open_persistence_reader
     try:
-        db = SessionDB(db_path=db_path, read_only=True)
+        with open_persistence_reader(db_path) as store:
+            store.ready()
+            lineage = store.lineage.lineage(session_id)
     except (sqlite3.Error, OSError):
-        log.debug("sessions_peers: state.db unavailable", exc_info=True)
-        return ""
-    try:
-        lineage = db.get_compression_lineage(session_id)
-    except sqlite3.Error:
         log.debug("sessions_peers: compression lineage unreadable for %s", session_id, exc_info=True)
-        lineage = []
-    finally:
-        db.close()
-    return lineage[0] if lineage else ""
+        lineage = ()
+    except Exception:  # storage-layer refusal (quarantine, replaced file): no lineage root
+        log.debug("sessions_peers: state.db unavailable", exc_info=True)
+        lineage = ()
+    return str(lineage[0]) if lineage else ""
 
 
 def _sender_id(self_id: str, self_ids: set[str]) -> str:
