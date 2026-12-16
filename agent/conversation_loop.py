@@ -1980,7 +1980,7 @@ def run_conversation(
     """
     from agent.turn_context import export_current_turn_boundary
     from agent.turn_finalizer import settle_held_final
-    from agent.voice_turn_route import end_voice_turn_route
+    from agent.model_reasoning_effort import end_turn_overrides
     from tools.vision_tools_history_budget import native_turn_images
 
     # Steer / redirect / interrupt set this mid-turn; the result reports whether the turn ran untouched.
@@ -2007,7 +2007,7 @@ def run_conversation(
                 prelude=prelude,
             )
         finally:
-            end_voice_turn_route(agent)
+            end_turn_overrides(agent)
     settle_held_final(agent, result)
     # Record interrupted/failed sessions for cross-session checkpoint triage.
     try:

@@ -340,6 +340,8 @@ _RAW_INLINE_TOOL_EXECUTORS: dict[str, InlineToolExecutor] = {
     "manage_catalog": _manage_catalog,
     "setup_mcp": _setup_mcp_shim,
     "delegate_task": lambda agent, args, ctx: agent._dispatch_delegate_task(args),
+    "set_reasoning_effort": lambda agent, args, ctx: import_module(
+        "agent.model_reasoning_effort").set_reasoning_effort(agent, args),
 }
 
 

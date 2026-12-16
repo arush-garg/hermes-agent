@@ -19,6 +19,7 @@ _HERMES_CORE_TOOLS = [
     "browser_vault",  # rides with the browser; deferred by default (tools.tool_search.defer)
     "text_to_speech",
     "todo_list", "memory",
+    "set_reasoning_effort",  # opt-in: check_fn reads agent.self_reasoning_effort.enabled
     "session_search",
     "sessions_peers",  # cross-session messaging (list live peers / send one a message)
     "clarify",
@@ -127,6 +128,8 @@ TOOLSETS = {
     "tts": _ts("Text-to-speech: convert text to audio with Edge TTS (free), ElevenLabs, OpenAI, or xAI", ["text_to_speech"]),
     "todo": _ts("Task planning and tracking for multi-step work", ["todo_list"]),
     "memory": _ts("Persistent memory across sessions (personal notes + user profile)", ["memory"]),
+    "reasoning": _ts("Let the model raise or lower its own reasoning effort for a turn (opt-in: agent.self_reasoning_effort)",
+                     ["set_reasoning_effort"]),
     "context_engine": _ts("Runtime tools exposed by the active context engine"),
     "session_search": _ts("Search and recall past conversations with summarization", ["session_search"]),
     "sessions_peers": _ts("List live Hermes sessions on this machine and send one a short message", ["sessions_peers"]),

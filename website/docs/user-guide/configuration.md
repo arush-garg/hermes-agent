@@ -2130,6 +2130,25 @@ A custom `base_url` (`http://localhost:11434/v1`, a vLLM, SGLang or router endpo
 
 The override applies automatically everywhere: CLI startup, `hermes -p` one-shots, messaging gateway, Desktop/TUI, ACP sessions, cron jobs, `/model` mid-session switches (including a switch issued before the first message), session resume (`--resume`, `/resume`), `/new`, and fallback model activation.
 
+### Letting the model change its own effort
+
+Off by default. When enabled, the model gets a `set_reasoning_effort` tool and may raise or lower its effort for the rest of the current turn, for example from `medium` to `high` when a bug turns out to be subtle. The session's level returns when you next send a message.
+
+```yaml
+agent:
+  reasoning_effort: medium        # required: the level the model moves from
+  self_reasoning_effort:
+    enabled: true
+    max_effort: high              # the model never goes above this
+    min_effort: low               # ...or below this
+```
+
+- At most one change per turn. A one-line notice shows the new level.
+- A level you chose for the session (`/reasoning`, `--reasoning`, a Desktop effort pick) is never changed, and neither is reasoning set to `none`. Without `agent.reasoning_effort` the tool only works on routes that send a default level (OpenAI-compatible endpoints, Nous Portal, OpenRouter).
+- Models without reasoning controls are unaffected, and each provider's own level set still applies (Hermes maps the level onto what the route offers, as for `agent.reasoning_effort`).
+- Cost: the effort setting is not part of the system prompt or tool list, but providers render it into the cached prompt. On Anthropic and OpenAI Responses, changing it makes the next request re-write the cached conversation prefix, so a turn in which the model changes effort pays that twice (the change and the return to your level). Turns where the model does not use the tool cost nothing extra.
+- The setting is read when a session starts; enable it, then start a new session.
+
 ## Fast Mode
 
 Fast mode asks the provider for faster output at a premium price: OpenAI [Priority Processing](https://openai.com/api-priority-processing/) (`service_tier: priority`) and Ultrafast (`service_tier: ultrafast`) on supported OpenAI models, xAI Priority Processing on Grok 4.6, and Anthropic [Fast Mode](https://platform.claude.com/docs/en/build-with-claude/fast-mode) (`speed: fast`, Opus 4.8 / Opus 5 / Opus 5.5 only). The `openai` and `openai-api` providers use the first-party OpenAI endpoint. It is **off by default**.

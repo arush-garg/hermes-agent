@@ -1389,6 +1389,15 @@ agent:
   #   "deepseek/deepseek-v4-pro": "xhigh" # dots and dashes are interchangeable
   reasoning_overrides: {}
 
+  # Let the model raise or lower its own effort for the rest of a turn (set_reasoning_effort tool).
+  # Off by default. Once per turn, within [min_effort, max_effort]; your level returns when you
+  # next write; a level you chose with /reasoning is never changed. Each change re-writes the
+  # provider's cached conversation prefix once (Anthropic, OpenAI Responses).
+  self_reasoning_effort:
+    enabled: false
+    max_effort: high
+    min_effort: low
+
   # Fast mode (OpenAI Priority Processing / xAI Grok 4.6 / Anthropic Fast Mode
   # on Opus 4.8+). Premium pricing; only sent to first-party endpoints.
   #   "" / "normal" - off (default)
