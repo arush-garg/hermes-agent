@@ -1,0 +1,9 @@
+{
+  "description": "Cancel all active monitors on the current conversation.  Use when monitors are no longer needed.",
+  "name": "delete_monitors",
+  "parameters": {
+    "properties": {},
+    "required": [],
+    "type": "object"
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "description": "Run a check every N seconds while something long is in progress.  Ticks are not free by default: with deliver='local' every tick is a full model call on this conversation, and once the provider's prompt cache has expired that call re-bills the whole context.  deliver='disposable' runs a separate small watcher each tick and wakes this conversation only when the watcher reports something actionable.  The result includes a cost estimate for the choice made and, on a subscription, how much of its limits is left: a 'note' means the setup is fine, a 'warning' comes with cheaper alternatives.",
+  "name": "add_monitor",
+  "parameters": {
+    "properties": {
+      "deliver": {
+        "default": "local",
+        "description": "Delivery mode. 'local': each tick is a model call on this conversation (full context). 'discord': post to Discord. 'disposable': a fresh watcher subagent runs each tick on the watcher model and reports back only if actionable, then exits.",
+        "enum": [
+          "local",
+          "discord",
+          "disposable"
+        ],
+        "type": "string"
+      },
+      "interval_seconds": {
+        "description": "Seconds between monitor ticks.  Minimum 1.",
+        "minimum": 1,
+        "type": "number"
+      },
+      "message": {
+        "description": "Check instruction for each tick.  With deliver='local' it arrives in this conversation as if it were user input; with deliver='disposable' it is the watcher's task.",
+        "type": "string"
+      },
+      "subagent_context": {
+        "description": "Used when deliver=disposable. Setup context injected as the subagent's system prompt — what it's monitoring, thresholds, domain facts. Kept stable between ticks. Separate from 'message' (the per-tick check instruction).",
+        "type": "string"
+      },
+      "ticks": {
+        "default": -1,
+        "description": "Number of ticks before auto-removal.  -1 = infinite (until delete_monitors is called or the session ends).",
+        "type": "integer"
+      },
+      "watcher_model": {
+        "description": "Used when deliver=disposable. Model the watcher runs on.  Omit to use the configured watcher (monitor.watcher_model), else the session default.",
+        "type": "string"
+      },
+      "watcher_provider": {
+        "description": "Used when deliver=disposable. Provider the watcher runs on.  Omit to use the configured watcher (monitor.watcher_provider), else the session default.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "message",
+      "interval_seconds"
+    ],
+    "type": "object"
+  }
+}
