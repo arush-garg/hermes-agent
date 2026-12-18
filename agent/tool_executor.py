@@ -35,9 +35,9 @@ from agent.compression_marker import _COMPRESSION_MARKER_PREFIX
 from agent.interrupt_control import _REASON_USER_INTERRUPT, interrupt_skip_wording
 from session_rules.turns import coalesce_tool_call_id
 from agent.onboarding import observe_tool_result as observe_onboarding_result
-from agent import plugin_live_notes, session_worktrees
-from agent import turn_tool_tally
+from agent import plugin_live_notes, session_worktrees, turn_tool_tally
 from agent.lsp import deferred as lsp_deferred
+from agent.completion_notices import waiting as background_results
 from agent.prompt_cache_scope import conversation_id
 from agent.inline_tool_executors import (
     INLINE_TOOL_EXECUTORS, InlineToolContext, apply_transform_tool_result,
@@ -1190,9 +1190,9 @@ def _commit_tool_result(
     # string-safe fallback so a rejected image result never poisons history.
     _tool_content = agent._tool_result_content_for_active_model(function_name, persisted_result)
     tool_message = make_tool_result_message(function_name, _tool_content, tool_call_id, effect_disposition=effect_disposition)
-    # A plugin that went live during this turn, and late LSP verdicts on this session's earlier edits,
-    # are told on this new row (outside any untrusted-data wrapper).
+    # Plugins gone live, late LSP verdicts and background results waiting for this turn's end ride this new row.
     lsp_deferred.forward_to_agent(agent)
+    background_results.forward_to_agent(agent, effective_task_id)
     plugin_live_notes.attach_to_tool_message(agent, tool_message)
     # Prepare presentation data before the append. The emitting completion callback
     # stays below the durability fence; raw tool/model content remains unchanged.

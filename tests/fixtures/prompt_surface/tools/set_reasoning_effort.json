@@ -1,0 +1,27 @@
+{
+  "description": "Change your reasoning effort for the rest of the current turn. It lasts until the user's next message. Raise it when the work turns out harder than expected (a subtle bug, a risky multi-step change, a proof); lower it for long stretches of routine steps. Takes effect from your next model call. Allowed once per turn, within limits the user set; the session's own level returns when the user next writes. Each change makes the provider re-read the whole conversation without its prompt cache once, so only change when the difference matters.",
+  "name": "set_reasoning_effort",
+  "parameters": {
+    "properties": {
+      "effort": {
+        "description": "The reasoning level to use for the rest of this turn.",
+        "enum": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "type": "string"
+      },
+      "reason": {
+        "description": "A few words on why, shown to the user (e.g. 'race condition in the lock code').",
+        "type": "string"
+      }
+    },
+    "required": [
+      "effort"
+    ],
+    "type": "object"
+  }
+}

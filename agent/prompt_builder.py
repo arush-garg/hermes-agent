@@ -665,6 +665,19 @@ PEER_CHANNEL_NOTE = (
 )
 
 
+# Background results reach the model only between turns, so a turn that blocks on one holds back every other.
+# The mid-turn notice itself is agent.completion_notices.waiting.notice_text.
+BACKGROUND_RESULTS_NOTE = (
+    "## Background results\n"
+    "Results of background work you started (delegate_task subagents, background processes with "
+    "notify_on_complete) reach you only as a new message after you end your turn. Do not block on them while "
+    "other work remains: no sleep or polling loops, and no process_manage wait when you have something else to "
+    "do. If one finishes while you are working, a tool result ends with a \"[System note: ... background "
+    "result(s) finished ...]\" line. Then finish or pause your current step at a safe point, give a one-line "
+    "status and end your turn, so the result is handled first; afterwards, pick the paused work back up."
+)
+
+
 def hud_surface_note(valid_tool_names: set[str] | None = None,
                      deferred_tool_names: frozenset[str] | set[str] = frozenset()) -> str:
     """Per-turn note for a message typed into the desktop's floating HUD ("this"/"here" = the app behind it).

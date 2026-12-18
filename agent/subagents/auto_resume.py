@@ -34,6 +34,7 @@ import time
 from typing import Any, Callable, Optional
 
 from agent.subagents.resumable import AUTO_AT, AUTO_ON_BOOT
+from agent.completion_notices import waiting as background_results
 
 logger = logging.getLogger("agent.subagents.spawn")  # log-record parity with the origin module
 
@@ -487,6 +488,7 @@ def _give_up(record: dict[str, Any], reason: str) -> bool:
     if not evt:
         return False
     from terminal_backends.process_registry import process_registry
+    background_results.record(evt)
     process_registry.completion_queue.put(evt)
     logger.info("Subagent %s: automatic resume %s; delivered one failure to its parent", sid, reason)
     return True

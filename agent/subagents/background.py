@@ -30,6 +30,7 @@ from tools.context import propagate_context_to_thread
 from agent.subagents.worker_ledger import worker_ledger, require_ledger_owner
 from agent.subagents.progress import SUBAGENT_FAILURE_STATUSES
 from agent.subagents.redaction import redact_child_result, redact_completion_event
+from agent.completion_notices import waiting as background_results
 
 logger = logging.getLogger(__name__)
 
@@ -1139,6 +1140,7 @@ def _push_completion_event(record: dict[str, Any], result: dict[str, Any], statu
         logger.info("Async delegation %s: every child waits on an automatic resume; no completion delivered",
                     record.get("delegation_id"))
         return
+    background_results.record(evt)  # tells a running parent turn that it waits (agent.completion_notices.waiting)
     try:
         process_registry.completion_queue.put(evt)
     except Exception as exc:  # pragma: no cover
