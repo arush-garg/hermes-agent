@@ -35,6 +35,7 @@ from gateway.systemd_scope import (
 
 from agent.completion_notices.rendering import (
     format_process_notification, heartbeat_output_tail, is_child_process_notification, should_surface_notification)
+from agent.completion_notices import waiting as background_results
 from terminal_backends.process_registry_checkpoint import ProcessCheckpointMixin
 from terminal_backends.process_registry_env_scope import ProcessEnvScopeMixin
 from terminal_backends.process_registry_output_log import ProcessOutputLogMixin, open_output_log, record_exit_command, worker_output_log
@@ -1194,6 +1195,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
             "started_at": session.started_at,
         }
         _redact_process_result(notification)
+        background_results.record(notification)
         self.completion_queue.put(notification)
 
     @staticmethod
@@ -1565,10 +1567,10 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
         return result
 
     def wait(self, session_id: str, timeout: int | None = None) -> dict:
-        """Block until the process exits, the timeout elapses, the user interrupts, or a
-        mid-turn user message (steer/redirect → ``request_yield``) releases the wait.
-        ``timeout`` defaults to (and is clamped by) TERMINAL_TIMEOUT. Returns a dict
-        with status exited|timeout|interrupted|not_found|error and an output snapshot."""
+        """Block until the process exits, the timeout elapses, the user interrupts, a mid-turn user message
+        (steer/redirect → ``request_yield``) or another of the waiter's background results finishing
+        (``agent.completion_notices.waiting``) releases the wait. ``timeout`` defaults to (and is clamped by)
+        TERMINAL_TIMEOUT. Returns status exited|timeout|interrupted|released|not_found|error and an output snapshot."""
         from tools.context import consume_yield as _consume_yield, is_interrupted as _is_interrupted
 
         max_timeout = max_wait_timeout()
@@ -1584,7 +1586,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
         session = self.get(session_id)
         if session is None:
             return _not_found(session_id)
-        deadline = time.monotonic() + effective_timeout
+        deadline, started = time.monotonic() + effective_timeout, time.time()
         while time.monotonic() < deadline:
             session = self._refresh_detached_session(session)
             if session is None:
@@ -1599,15 +1601,14 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
                     "status": "interrupted", "command": session.command, "output": output_tail(session, 1000),
                     "note": "User sent a new message -- wait interrupted"}
             elif _consume_yield(threading.current_thread().ident):
-                # A steer/redirect landed mid-turn: redirect() asks tool workers to YIELD so
-                # the user's message is delivered instead of parked behind this wait. The
-                # process is untouched and still notify-tracked; the model should read the
-                # steer text and respond, not re-issue the wait (kimi-code#3697 class).
+                # A steer landed mid-turn (redirect() asks tool workers to YIELD); the process stays notify-tracked.
                 result = {
                     "status": "interrupted", "command": session.command, "output": output_tail(session, 1000),
                     "process_running": True,
                     "note": ("User sent a new message -- wait released; the process is still "
                              "running and you will be notified on exit. Respond to the user now.")}
+            else:
+                result = background_results.wait_release_result(self, session, started)
             if result is not None:
                 if timeout_note:
                     result["timeout_note"] = timeout_note
@@ -1616,10 +1617,8 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
             if remaining <= 0:
                 break
             session._completion_event.wait(timeout=min(1.0, remaining))
-        result = {
-            "status": "timeout", "command": session.command, "output": output_tail(session, 1000),
-            # Not a failure — models re-issued identical waits after misreading this as an error.
-            "process_running": True}
+        # Not a failure — models re-issued identical waits after misreading this as an error.
+        result = {"status": "timeout", "command": session.command, "output": output_tail(session, 1000), "process_running": True}
         base_note = (
             f"Wait window of {effective_timeout}s elapsed — the process is still running. This is not an error.")
         if session.started_at:

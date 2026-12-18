@@ -118,7 +118,7 @@ def finite_turn_delivers_completions() -> bool:
             and _notifications_on())
 
 
-def _can_deliver_completion() -> bool:
+def can_deliver_completion() -> bool:
     """Whether a completion notice for this session can reach the agent that is waiting: a finite
     turn that delivers its own (:func:`finite_turn_delivers_completions`), or a non-finite session that
     routes one into a later turn."""
@@ -213,7 +213,7 @@ def apply_wait_poll_policy(action: str, session_id: str, result: dict) -> dict:
         return result
     if session.exited or _count_unchanged(session) < _PROMOTE_AFTER:
         return result
-    if not _can_deliver_completion():
+    if not can_deliver_completion():
         return _with_poll_to_wait_note(action, session.id, result)
     if not _caller_receives_completion(session):
         return _with_poll_to_wait_note(action, session.id, result)  # the completion goes to its owner

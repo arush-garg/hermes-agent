@@ -72,13 +72,13 @@ def test_exit_racing_promotion_is_never_lost(sleeper, monkeypatch):
 
     _home, session = sleeper
     _wait(session.id)
-    real_can_deliver = policy._can_deliver_completion
+    real_can_deliver = policy.can_deliver_completion
 
     def exit_lands_now():
         pr.process_registry._finish_exited(session, 0)
         return real_can_deliver()
 
-    monkeypatch.setattr(policy, "_can_deliver_completion", exit_lands_now)
+    monkeypatch.setattr(policy, "can_deliver_completion", exit_lands_now)
     result = _wait(session.id)
     queued = [e for e in list(pr.process_registry.completion_queue.queue) if e.get("session_id") == session.id]
     assert queued or result["status"] == "exited", result
@@ -95,9 +95,9 @@ def test_a_finite_turn_its_stop_gate_does_not_serve_is_never_promised_a_later_tu
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     with finite_turn_scope(True):
-        assert policy._can_deliver_completion(), "the finite stop gate delivers it"
+        assert policy.can_deliver_completion(), "the finite stop gate delivers it"
         with bind_state(hosted_scope_for("agent-finite")):
-            assert not policy._can_deliver_completion()
+            assert not policy.can_deliver_completion()
 
 
 def test_a_finite_turn_promised_an_already_notifying_job_holds_it(sleeper, monkeypatch):

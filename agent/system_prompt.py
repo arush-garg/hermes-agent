@@ -22,7 +22,7 @@ from agent.prompt_cache_scope import conversation_id
 from agent.prompt_builder import (
     DEFAULT_AGENT_IDENTITY, EXECUTION_GUIDANCE_MODELS, GOOGLE_MODEL_OPERATIONAL_GUIDANCE,
     HERMES_AGENT_HELP_GUIDANCE, HERMES_AGENT_HELP_GUIDANCE_NO_SKILLS, KANBAN_GUIDANCE,
-    PARALLEL_TOOL_CALL_GUIDANCE, PEER_CHANNEL_NOTE, PLATFORM_HINTS, SESSION_SEARCH_GUIDANCE,
+    BACKGROUND_RESULTS_NOTE, PARALLEL_TOOL_CALL_GUIDANCE, PEER_CHANNEL_NOTE, PLATFORM_HINTS, SESSION_SEARCH_GUIDANCE,
     SKILLS_GUIDANCE, STEER_CHANNEL_NOTE, TASK_COMPLETION_GUIDANCE, TELEGRAM_RICH_MESSAGES_HINT,
     TOOL_USE_ENFORCEMENT_GUIDANCE, TOOL_USE_ENFORCEMENT_MODELS, drain_truncation_warnings,
 )
@@ -705,6 +705,10 @@ def _guidance_parts(agent: Any) -> list[str]:
     # worth briefing when this session can actually receive or send them.
     if "sessions_peers" in agent.valid_tool_names:
         parts.append(PEER_CHANNEL_NOTE)
+    # Background work reports back between turns: a cron run has no later turn, a subagent's results go to its parent.
+    if (getattr(agent, "platform", None) != "cron" and not getattr(agent, "_delegate_depth", 0)
+            and {"delegate_task", "process_manage"} & set(agent.valid_tool_names)):
+        parts.append(BACKGROUND_RESULTS_NOTE)
     # agent.tool_use_enforcement / agent.execution_guidance: "auto" (default)
     # matches the hardcoded model lists; true/false force; a list gives custom
     # model-name substrings.  Execution guidance is an independent gate so
